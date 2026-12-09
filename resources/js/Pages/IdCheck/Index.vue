@@ -18,7 +18,10 @@ const STORY_W = 1080;
 const STORY_H = 1920;
 const SQUARE_W = 1080;
 const SQUARE_H = 1080;
-const FRAME = { x: 246, y: 320, w: 558, h: 548, r: 6 };
+// Centered on the card's content column (54..900, center 477) so the side
+// taglines clear the photo border on both sides.
+const FRAME = { x: 217, y: 320, w: 520, h: 548, r: 6 };
+const CARD_CX = 477;
 
 const THEMES = {
   olive: {
@@ -90,14 +93,14 @@ const YEAR_LEVELS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year',
 
 const now = new Date();
 const syStart = now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
-const schoolYear = `S.Y. ${syStart}-${syStart + 1}`;
-const validUntil = `JUN ${syStart + 1}`;
+const schoolYear = `S.Y. ${syStart}–${syStart + 1}`;
+const cardYear = String(now.getFullYear());
 
 const form = reactive({
   name: props.defaults.name || 'Juan D. Dela Cruz',
-  course: 'BSED — VALUES EDUCATION',
+  course: 'BSED — Values Education',
   year: '1st Year',
-  campus: props.campuses[0] || 'Alangilan',
+  campus: props.campuses[0] || 'La Trinidad',
   tagline: 'Awan ag klase no awan students.',
   handle: props.defaults.handle || '@yourhandle',
 });
@@ -507,79 +510,64 @@ function drawDecorativeStrip(ctx, x, y, w, h, colors) {
   ctx.restore();
 }
 
-function drawPosterWatermark(ctx) {
-  if (!logoReady.value) return;
-
+// Layered Cordillera ridgelines along the bottom of the card.
+function drawRidges(ctx) {
+  const layers = [
+    { alpha: 0.07, base: 1290, peaks: [[0, 120], [150, 30], [300, 95], [470, 0], [640, 80], [800, 20], [1050, 110]] },
+    { alpha: 0.09, base: 1390, peaks: [[0, 70], [120, 110], [260, 20], [420, 90], [600, 35], [780, 100], [940, 15], [1050, 60]] },
+    { alpha: 0.12, base: 1470, peaks: [[0, 40], [200, 100], [360, 30], [540, 110], [700, 45], [880, 120], [1050, 50]] },
+  ];
   ctx.save();
-  ctx.globalAlpha = 0.08;
-  ctx.translate(170, 1210);
-  ctx.rotate(-0.4);
-  ctx.drawImage(logo, -180, -180, 360, 360);
-  ctx.restore();
-
-  ctx.save();
-  ctx.globalAlpha = 0.05;
-  ctx.translate(860, 1500);
-  ctx.rotate(0.24);
-  ctx.drawImage(logo, -200, -200, 400, 400);
+  ctx.fillStyle = '#d7dfbf';
+  for (const layer of layers) {
+    ctx.globalAlpha = layer.alpha;
+    ctx.beginPath();
+    ctx.moveTo(0, CARD_H);
+    for (const [x, dy] of layer.peaks) ctx.lineTo(x, layer.base + dy);
+    ctx.lineTo(CARD_W, CARD_H);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
-function drawSchoolBanner(ctx, t) {
-  ctx.save();
-  rr(ctx, 154, 122, 746, 210, 8);
-  ctx.clip();
-
-  const scenic = ctx.createLinearGradient(154, 122, 900, 332);
-  scenic.addColorStop(0, t.banner[0]);
-  scenic.addColorStop(0.48, '#d7d5b0');
-  scenic.addColorStop(1, t.banner[1]);
-  ctx.fillStyle = scenic;
-  ctx.fillRect(154, 122, 746, 210);
-
-  const sky = ctx.createLinearGradient(0, 122, 0, 240);
-  sky.addColorStop(0, 'rgba(173, 211, 222, 0.95)');
-  sky.addColorStop(1, 'rgba(216, 215, 179, 0.35)');
-  ctx.fillStyle = sky;
-  ctx.fillRect(154, 122, 746, 118);
-
-  ctx.fillStyle = 'rgba(37,53,33,0.2)';
-  ctx.beginPath();
-  ctx.arc(232, 294, 150, Math.PI, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(852, 314, 198, Math.PI, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(72, 86, 53, 0.58)';
-  for (let i = 0; i < 6; i += 1) {
-    const x = 542 + i * 34;
-    ctx.beginPath();
-    ctx.moveTo(x, 186);
-    ctx.lineTo(x + 18, 150);
-    ctx.lineTo(x + 28, 186);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillRect(x + 10, 186, 6, 34);
+// Splits a line into two halves of roughly equal width, at a word boundary.
+function splitBalanced(ctx, text) {
+  const words = text.split(/\s+/);
+  if (words.length < 2) return null;
+  let best = null;
+  for (let i = 1; i < words.length; i += 1) {
+    const a = words.slice(0, i).join(' ');
+    const b = words.slice(i).join(' ');
+    const widest = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+    if (!best || widest < best.widest) best = { lines: [a, b], widest };
   }
+  return best;
+}
 
-  ctx.fillStyle = 'rgba(69, 57, 38, 0.86)';
-  rr(ctx, 662, 146, 190, 82, 8);
-  ctx.fill();
-  setFont(ctx, 800, 22);
-  ctx.fillStyle = '#f8efcf';
-  ctx.textAlign = 'center';
-  ctx.fillText('WELCOME', 757, 182);
-  setFont(ctx, 600, 12);
-  ctx.fillText('BENGUET STATE UNIVERSITY', 757, 202);
-
-  ctx.fillStyle = '#101712';
-  ctx.textAlign = 'left';
-  ctx.font = '700 64px "Palatino Linotype", Georgia, serif';
-  ctx.fillText('Benguet State', 216, 218);
-  ctx.font = '700 72px "Palatino Linotype", Georgia, serif';
-  ctx.fillText('University', 214, 290);
-  ctx.restore();
+// Draws the quote centered on (x, cy): one line at full size when it fits,
+// otherwise two balanced lines before falling back to shrinking.
+function drawQuote(ctx, text, x, cy, maxWidth) {
+  const quoted = `“${text}”`;
+  setFont(ctx, 700, 42, true);
+  if (ctx.measureText(quoted).width <= maxWidth) {
+    ctx.fillText(quoted, x, cy + 15);
+    return;
+  }
+  for (let size = 40; size >= 30; size -= 2) {
+    setFont(ctx, 700, size, true);
+    const split = splitBalanced(ctx, quoted);
+    if (split && split.widest <= maxWidth) {
+      const lineHeight = size * 1.3;
+      const first = cy + size * 0.36 - lineHeight / 2;
+      ctx.fillText(split.lines[0], x, first);
+      ctx.fillText(split.lines[1], x, first + lineHeight);
+      return;
+    }
+  }
+  const size = fitFont(ctx, quoted, maxWidth, 700, 30, 20, true);
+  setFont(ctx, 700, size, true);
+  ctx.fillText(quoted, x, cy + size * 0.36);
 }
 
 function drawMountainMark(ctx, x, y, scale = 1) {
@@ -653,20 +641,24 @@ function drawCard(ctx) {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-  ctx.save();
-  ctx.globalAlpha = selectedTemplate === 'minimal' ? .05 : .13;
-  ctx.fillStyle = '#d7dfbf';
-  ctx.beginPath();
-  ctx.moveTo(0, 430);
-  ctx.lineTo(170, 300);
-  ctx.lineTo(278, 404);
-  ctx.lineTo(400, 250);
-  ctx.lineTo(610, 430);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  if (selectedTemplate !== 'minimal') {
+    ctx.save();
+    ctx.globalAlpha = selectedTemplate === 'cordillera' ? .18 : .13;
+    ctx.fillStyle = '#d7dfbf';
+    ctx.beginPath();
+    ctx.moveTo(0, 430);
+    ctx.lineTo(170, 300);
+    ctx.lineTo(278, 404);
+    ctx.lineTo(400, 250);
+    ctx.lineTo(610, 430);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
-  if (selectedTemplate !== 'minimal') drawMountainMark(ctx, 54, 90, 1.05);
+    drawMountainMark(ctx, 54, 90, 1.05);
+  }
+
+  if (selectedTemplate === 'cordillera') drawRidges(ctx);
   drawDecorativeStrip(ctx, 944, 0, 74, CARD_H, t.stripe);
   ctx.fillStyle = 'rgba(246, 241, 218, .75)';
   ctx.fillRect(922, 0, 4, CARD_H);
@@ -681,7 +673,7 @@ function drawCard(ctx) {
   drawTracked(ctx, 'BENGUET STATE UNIVERSITY', 278, 236, 4);
   ctx.textAlign = 'right';
   setFont(ctx, 800, 28);
-  ctx.fillText('2026', 870, 236);
+  ctx.fillText(cardYear, 870, 236);
   ctx.strokeStyle = '#e6e0c8';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -689,21 +681,15 @@ function drawCard(ctx) {
   ctx.lineTo(872, 252);
   ctx.stroke();
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#e7e5d5';
-  setFont(ctx, 650, 22);
-  drawTracked(ctx, 'SAME\nCAMPUS\nDIFFERENT\nSTORIES'.split('\n')[0], 55, 520, 3);
-  ctx.fillText('CAMPUS', 55, 554);
-  ctx.fillText('DIFFERENT', 55, 588);
-  ctx.fillText('STORIES', 55, 622);
-  ctx.fillRect(55, 653, 28, 3);
-
-  ctx.textAlign = 'right';
-  ctx.fillText('GOOD', 888, 520);
-  ctx.fillText('PEOPLE', 888, 554);
-  ctx.fillText('GREAT', 888, 588);
-  ctx.fillText('STORIES', 888, 622);
-  ctx.fillRect(860, 653, 28, 3);
+  if (selectedTemplate !== 'minimal') {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e7e5d5';
+    setFont(ctx, 650, 22);
+    ['SAME', 'CAMPUS', 'DIFFERENT', 'STORIES'].forEach((word, i) => drawTracked(ctx, word, 55, 520 + i * 34, 2));
+    ctx.fillRect(55, 653, 28, 3);
+    ['GOOD', 'PEOPLE', 'GREAT', 'STORIES'].forEach((word, i) => drawTracked(ctx, word, 888, 520 + i * 34, 2, 'right'));
+    ctx.fillRect(860, 653, 28, 3);
+  }
 
   ctx.save();
   rr(ctx, FRAME.x - 8, FRAME.y - 8, FRAME.w + 16, FRAME.h + 16, 8);
@@ -736,7 +722,7 @@ function drawCard(ctx) {
   const nameSize = fitFont(ctx, nameText, 760, 800, 61, 34);
   setFont(ctx, 800, nameSize);
   ctx.fillStyle = '#0b3325';
-  ctx.fillText(nameText, 477, 944);
+  ctx.fillText(nameText, CARD_CX, 944);
   ctx.strokeStyle = '#163d2e';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -745,33 +731,42 @@ function drawCard(ctx) {
   ctx.stroke();
   const courseSize = fitFont(ctx, courseText, 680, 650, 29, 19);
   setFont(ctx, 650, courseSize);
-  ctx.fillText(courseText, 477, 1010);
+  ctx.fillText(courseText, CARD_CX, 1010);
   setFont(ctx, 650, 24);
-  ctx.fillText(`${form.year.toUpperCase()}   |   ${String(form.campus || 'MAIN CAMPUS').toUpperCase()}`, 477, 1070);
+  ctx.fillText(`${form.year.toUpperCase()}   |   ${String(form.campus || 'MAIN CAMPUS').toUpperCase()}`, CARD_CX, 1070);
 
+  // Quote box with the "MOST SAID LINE" label set into a gap in its top edge.
+  const box = { x: 54, y: 1162, w: 846, h: 226 };
+  setFont(ctx, 600, 21);
+  const labelGap = measureTracked(ctx, 'MOST SAID LINE', 3) + 36;
   ctx.save();
-  rr(ctx, 54, 1146, 846, 238, 10);
+  ctx.beginPath();
+  ctx.rect(0, 0, CARD_W, CARD_H);
+  ctx.rect(CARD_CX - labelGap / 2, box.y - 20, labelGap, 40);
+  ctx.clip('evenodd');
+  rr(ctx, box.x, box.y, box.w, box.h, 10);
   ctx.strokeStyle = 'rgba(226, 224, 195, .36)';
   ctx.lineWidth = 4;
   ctx.stroke();
   ctx.restore();
   ctx.fillStyle = '#ece9d9';
-  setFont(ctx, 600, 21);
-  drawTracked(ctx, 'MOST SAID LINE', 477, 1132, 3, 'center');
-  const taglineSize = fitFont(ctx, `“ ${taglineText} ”`, 700, 700, 42, 25, true);
-  setFont(ctx, 700, taglineSize, true);
-  ctx.fillText(`“ ${taglineText} ”`, 477, 1265);
+  drawTracked(ctx, 'MOST SAID LINE', CARD_CX, box.y + 8, 3, 'center');
+  drawQuote(ctx, taglineText, CARD_CX, box.y + box.h / 2, 740);
 
-  drawQr(ctx, 54, 1460, 118);
+  drawQr(ctx, 54, 1456, 122);
   ctx.textAlign = 'left';
-  setFont(ctx, 650, 21);
-  ctx.fillText(`ID No. ${idNumber.value}`, 205, 1502);
-  ctx.fillText(handleText, 205, 1542);
+  setFont(ctx, 700, 23);
+  ctx.fillText(`ID No. ${idNumber.value}`, 205, 1506);
+  setFont(ctx, 600, 21);
+  ctx.fillStyle = 'rgba(238, 235, 217, .8)';
+  ctx.fillText(handleText, 205, 1546);
   ctx.textAlign = 'right';
-  ctx.fillText('BSU FREEDOM WALL', 882, 1502);
-  setFont(ctx, 600, 17);
+  setFont(ctx, 700, 23);
+  ctx.fillStyle = '#ece9d9';
+  ctx.fillText('BSU FREEDOM WALL', 882, 1506);
+  setFont(ctx, 600, 19);
   ctx.fillStyle = 'rgba(238, 235, 217, .72)';
-  ctx.fillText('BSUKOL ID CHECK', 882, 1540);
+  ctx.fillText(schoolYear, 882, 1546);
 
   if (selectedTemplate === 'retro') {
     ctx.save();
@@ -1124,7 +1119,7 @@ onBeforeUnmount(() => {
               type="text"
               maxlength="48"
               list="idc-courses"
-              placeholder="BSED-VALUES ED"
+              placeholder="BS Agriculture"
               class="idc-input"
             />
             <datalist id="idc-courses">
@@ -1889,6 +1884,21 @@ onBeforeUnmount(() => {
   color: #e7eee9;
 }
 
+/* The light ridgeline washed out the quote in dark mode. */
+:global(:root[data-theme='dark'] .idc .idc-hero::before),
+:global(:root[data-theme='dark'] .idc .idc-hero::after) {
+  background: #1f3329;
+  opacity: .85;
+}
+
+:global(:root[data-theme='dark'] .idc .idc-hero cite) {
+  color: #8fb6a1;
+}
+
+:global(:root[data-theme='dark'] .idc .idc-hero small) {
+  color: var(--idc-muted);
+}
+
 :global(:root[data-theme='dark'] .idc .idc-workspace),
 :global(:root[data-theme='dark'] .idc .idc-stage),
 :global(:root[data-theme='dark'] .idc .idc-panel-stack),
@@ -1899,6 +1909,24 @@ onBeforeUnmount(() => {
 :global(:root[data-theme='dark'] .idc .idc-toggle button) {
   background: var(--idc-surface);
   color: var(--idc-text);
+}
+
+/* The surface reset above would otherwise strip the green from the primary
+   button and the selected card size. */
+:global(:root[data-theme='dark'] .idc .idc-btn.primary),
+:global(:root[data-theme='dark'] .idc .idc-toggle button.active) {
+  background: #06a451;
+  border-color: #06a451;
+  color: #fff;
+}
+
+:global(:root[data-theme='dark'] .idc .idc-disclaimer) {
+  background: #12201a;
+  color: var(--idc-muted);
+}
+
+:global(:root[data-theme='dark'] .idc .idc-disclaimer strong) {
+  color: #4fd08a;
 }
 
 :global(:root[data-theme='dark'] .idc .idc-input) {

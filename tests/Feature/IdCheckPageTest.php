@@ -21,8 +21,8 @@ class IdCheckPageTest extends TestCase
                 ->component('IdCheck/Index')
                 ->where('defaults.name', '')
                 ->where('defaults.handle', '')
-                ->where('courses.0', 'BS Information Technology')
-                ->where('campuses.0', 'Alangilan')
+                ->where('courses.0', 'BS Agriculture')
+                ->where('campuses.0', 'La Trinidad')
                 ->where('caption', fn (string $caption) => str_contains($caption, '#BSUFreedomWall'))
             );
     }
