@@ -5,6 +5,8 @@ use App\Http\Controllers\Admin\JobModerationController;
 use App\Http\Controllers\Admin\SubmissionModerationController;
 use App\Http\Controllers\Admin\ThreadModerationController;
 use App\Http\Controllers\Admin\WallCommentModerationController;
+use App\Http\Controllers\Admin\WallPostModerationController;
+use App\Http\Controllers\AppChallengeController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\EmailVerificationNotificationController;
 use App\Http\Controllers\Auth\EmailVerificationPromptController;
@@ -36,6 +38,8 @@ Route::post('/submissions', [SubmissionController::class, 'store'])
 Route::post('/submissions/{submission}/vote', [SubmissionController::class, 'vote'])
     ->middleware('throttle:submission-vote')
     ->name('submissions.vote');
+// The Android app's one-time Turnstile check-in, opened in a WebView.
+Route::get('/app/challenge', AppChallengeController::class)->name('app.challenge');
 Route::get('/media/{path}', [PublicMediaController::class, 'show'])
     ->where('path', '.*')
     ->name('media.show');
@@ -218,5 +222,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('wall-comment-reports', [WallCommentModerationController::class, 'reports'])->name('wall.comments.reports');
         Route::post('wall-comments/{comment}/hide', [WallCommentModerationController::class, 'hide'])->name('wall.comments.hide');
         Route::post('wall-comments/{comment}/restore', [WallCommentModerationController::class, 'restore'])->name('wall.comments.restore');
+
+        Route::get('wall-post-reports', [WallPostModerationController::class, 'reports'])->name('wall.posts.reports');
+        Route::post('wall-posts/{submission}/take-down', [WallPostModerationController::class, 'takeDown'])->name('wall.posts.takeDown');
+        Route::post('wall-posts/{submission}/keep', [WallPostModerationController::class, 'keep'])->name('wall.posts.keep');
     });
 });

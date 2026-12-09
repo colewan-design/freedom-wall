@@ -53,6 +53,13 @@ export const adminApi = {
   // Lets the comment stand: releases a held one, keeps a reported one up.
   restoreWallComment: (id) => request(`/admin/wall-comments/${id}/restore`, { method: 'POST' }),
 
+  // Reports against posts already on the wall (sent from the Android app).
+  getWallPostReports: (limit = 10) => request(`/admin/wall-post-reports?limit=${limit}`),
+
+  takeDownWallPost: (id) => request(`/admin/wall-posts/${id}/take-down`, { method: 'POST' }),
+
+  keepWallPost: (id) => request(`/admin/wall-posts/${id}/keep`, { method: 'POST' }),
+
   getJobListings: (status = 'pending', page = 1, limit = 15) =>
     request(`/admin/jobs/listings?status=${status}&page=${page}&limit=${limit}`),
 

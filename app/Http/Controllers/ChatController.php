@@ -4,84 +4,50 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreChatMessageRequest;
 use App\Http\Requests\UpdateChatNicknameRequest;
-use App\Models\ChatMessage;
-use App\Services\ContentFilterService;
-use App\Services\IpHasher;
+use App\Services\Chat\ChatNickname;
+use App\Services\Chat\ChatRoom;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
+/**
+ * The website's chat page and its polling endpoints. The room itself (history,
+ * presence, the filter every message passes) lives in ChatRoom, which the
+ * app's API shares.
+ */
 class ChatController extends Controller
 {
-    private const NICKNAME_KEY = 'chat_nickname';
-
-    /** How recently a nickname must have posted to count as still in the room. */
-    private const ONLINE_WINDOW_MINUTES = 15;
-
-    private const ACTIVE_MEMBER_LIMIT = 8;
-
-    private const ADJECTIVES = [
-        'Amber', 'Brave', 'Calm', 'Clever', 'Comet', 'Coral', 'Echo', 'Golden',
-        'Jade', 'Lucky', 'Mellow', 'Nova', 'Quiet', 'River', 'Silver', 'Solar',
-    ];
-
-    private const NOUNS = [
-        'Breeze', 'Cedar', 'Cloud', 'Falcon', 'Harbor', 'Lantern', 'Maple', 'Orbit',
-        'Otter', 'Panda', 'Pebble', 'Quill', 'Raven', 'Tiger', 'Willow', 'Zephyr',
-    ];
-
-    public function index(Request $request): Response
+    public function index(Request $request, ChatRoom $room): Response
     {
+        $stats = $room->stats();
+
         return Inertia::render('Chat', [
-            'messages' => $this->latestMessages(),
-            'chatNickname' => $this->nicknameFor($request),
+            'messages' => $room->latest()->all(),
+            'chatNickname' => ChatNickname::for($request),
             'chatStats' => [
-                'totalMessages' => ChatMessage::query()->count(),
-                'messagesToday' => ChatMessage::query()->whereDate('sent_at', today())->count(),
-                'pollLabel' => 'Every 4 sec',
+                'totalMessages' => $stats['total'],
+                'messagesToday' => $stats['today'],
+                'pollLabel' => 'Every '.ChatRoom::POLL_SECONDS.' sec',
             ],
-            'chatPresence' => $this->presence(),
+            'chatPresence' => $this->presence($room),
         ]);
     }
 
-    public function fetch(Request $request): JsonResponse
+    public function fetch(Request $request, ChatRoom $room): JsonResponse
     {
         $afterId = max(0, (int) $request->query('after_id', 0));
 
-        $messages = ChatMessage::query()
-            ->where('id', '>', $afterId)
-            ->orderBy('id')
-            ->limit(50)
-            ->get(['id', 'nickname', 'content', 'sent_at']);
-
         return response()->json([
-            'items' => $messages,
-            'nickname' => $this->nicknameFor($request),
-            'presence' => $this->presence(),
+            'items' => $room->after($afterId),
+            'nickname' => ChatNickname::for($request),
+            'presence' => $this->presence($room),
         ]);
     }
 
-    public function store(
-        StoreChatMessageRequest $request,
-        ContentFilterService $contentFilter,
-        IpHasher $ipHasher,
-    ): JsonResponse {
-        $content = trim($request->string('content'));
-
-        if ($contentFilter->containsBlockedContent($content)) {
-            throw ValidationException::withMessages([
-                'content' => 'Your message contains content that is not allowed.',
-            ]);
-        }
-
-        $message = ChatMessage::create([
-            'nickname' => $this->nicknameFor($request),
-            'content' => $content,
-            'ip_hash' => $ipHasher->hash($request->ip()),
-        ]);
+    public function store(StoreChatMessageRequest $request, ChatRoom $room): JsonResponse
+    {
+        $message = $room->send(ChatNickname::for($request), $request->string('content'), $request->ip());
 
         return response()->json([
             'item' => $message->only(['id', 'nickname', 'content', 'sent_at']),
@@ -89,77 +55,28 @@ class ChatController extends Controller
         ]);
     }
 
-    public function updateNickname(
-        UpdateChatNicknameRequest $request,
-        ContentFilterService $contentFilter,
-    ): JsonResponse {
+    public function updateNickname(UpdateChatNicknameRequest $request, ChatRoom $room): JsonResponse
+    {
         $nickname = trim($request->string('nickname'));
 
-        if ($contentFilter->containsBlockedContent($nickname)) {
-            throw ValidationException::withMessages([
-                'nickname' => 'That nickname contains content that is not allowed.',
-            ]);
-        }
-
-        $request->session()->put(self::NICKNAME_KEY, $nickname);
+        $room->assertNicknameAllowed($nickname);
+        ChatNickname::set($request, $nickname);
 
         return response()->json(['nickname' => $nickname]);
     }
 
-    private function latestMessages(): array
+    /** The room's presence in the camelCase the Vue page reads. */
+    private function presence(ChatRoom $room): array
     {
-        return ChatMessage::query()
-            ->newestFirst()
-            ->limit(80)
-            ->get(['id', 'nickname', 'content', 'sent_at'])
-            ->sortBy('id')
-            ->values()
-            ->all();
-    }
-
-    /**
-     * Who is still in the room, newest activity first. The room has no
-     * connection state, so "online" is inferred from recent message times.
-     */
-    private function presence(): array
-    {
-        $since = now()->subMinutes(self::ONLINE_WINDOW_MINUTES);
-
-        $members = ChatMessage::query()
-            ->where('sent_at', '>=', $since)
-            ->groupBy('nickname')
-            ->orderByDesc('last_sent_at')
-            ->limit(self::ACTIVE_MEMBER_LIMIT)
-            ->selectRaw('nickname, MAX(sent_at) as last_sent_at')
-            ->get()
-            ->map(fn (ChatMessage $row) => [
-                'nickname' => $row->nickname,
-                'lastSentAt' => Carbon::parse($row->last_sent_at)->toJSON(),
-            ])
-            ->all();
+        $presence = $room->presence();
 
         return [
-            'members' => $members,
-            'onlineCount' => ChatMessage::query()
-                ->where('sent_at', '>=', $since)
-                ->distinct()
-                ->count('nickname'),
-            'windowMinutes' => self::ONLINE_WINDOW_MINUTES,
+            'members' => array_map(fn (array $member) => [
+                'nickname' => $member['nickname'],
+                'lastSentAt' => $member['last_sent_at']->toJSON(),
+            ], $presence['members']),
+            'onlineCount' => $presence['online_count'],
+            'windowMinutes' => $presence['window_minutes'],
         ];
-    }
-
-    private function nicknameFor(Request $request): string
-    {
-        if ($request->session()->has(self::NICKNAME_KEY)) {
-            return (string) $request->session()->get(self::NICKNAME_KEY);
-        }
-
-        $nickname = self::ADJECTIVES[array_rand(self::ADJECTIVES)]
-            .self::NOUNS[array_rand(self::NOUNS)]
-            .random_int(10, 99);
-
-        $request->session()->put(self::NICKNAME_KEY, $nickname);
-
-        return $nickname;
     }
 }

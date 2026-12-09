@@ -442,6 +442,45 @@ async function actOnCommentReport(report, action) {
   }
 }
 
+// Reports against posts that are already live. Every post was read before it
+// went up, so this is the second look: take it down, or let it stand.
+const postReports = ref([]);
+const loadingPostReports = ref(true);
+const actingPostReportId = ref(null);
+
+async function loadPostReports() {
+  loadingPostReports.value = true;
+
+  try {
+    const data = await adminApi.getWallPostReports();
+    postReports.value = data.items;
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    loadingPostReports.value = false;
+  }
+}
+
+async function actOnPostReport(report, action) {
+  actingPostReportId.value = report.id;
+
+  try {
+    if (action === 'take-down') {
+      await adminApi.takeDownWallPost(report.post.id);
+      showBanner('Post taken off the wall.', 'info');
+    } else {
+      await adminApi.keepWallPost(report.post.id);
+      showBanner('Report dismissed.', 'info');
+    }
+
+    await loadPostReports();
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    actingPostReportId.value = null;
+  }
+}
+
 // Unique visitors. Its own request and its own state: the stat cards above
 // animate a fixed set of keys, and these numbers are not moderation work.
 const visits = ref(null);
@@ -467,6 +506,7 @@ onMounted(() => {
   loadApproved();
   loadReports();
   loadCommentReports();
+  loadPostReports();
   loadVisits();
 });
 </script>
@@ -905,6 +945,62 @@ onMounted(() => {
               @click="actOnCommentReport(report, 'restore')"
             >
               {{ report.comment?.status === 'held' ? 'Release' : 'Looks fine' }}
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Reported wall posts</h2>
+      <p class="hint">
+        Posts readers reported after they went live. Taking one down removes it from the wall and the
+        app (not from Facebook); "Looks fine" closes the reports and leaves it up.
+      </p>
+
+      <div v-if="loadingPostReports" class="skeleton-list">
+        <div class="skeleton-card" v-for="n in 2" :key="n">
+          <div class="skeleton-line skeleton-line--full"></div>
+          <div class="skeleton-line skeleton-line--half"></div>
+        </div>
+      </div>
+
+      <p v-else-if="postReports.length === 0" class="hint">No live posts reported.</p>
+
+      <ul v-else class="queue">
+        <li v-for="report in postReports" :key="report.id" class="item">
+          <p class="report-meta">
+            <span class="report-tag">post</span>
+            <span class="report-reason">{{ report.reason.replace('-', ' ') }}</span>
+            <span v-if="report.report_count > 1" class="report-reason">{{ report.report_count }} reports</span>
+            <time :datetime="report.created_at">{{ formatDateTime(report.created_at) }}</time>
+          </p>
+
+          <p class="static-content">{{ report.post?.content }}</p>
+
+          <div class="actions">
+            <a
+              v-if="report.post && report.post.status === 'approved'"
+              class="btn btn-secondary btn-sm"
+              :href="`/wall/${report.post.id}`"
+              target="_blank"
+              rel="noopener"
+            >
+              Open post
+            </a>
+            <button
+              class="btn btn-reject btn-sm"
+              :disabled="actingPostReportId === report.id"
+              @click="actOnPostReport(report, 'take-down')"
+            >
+              Take down
+            </button>
+            <button
+              class="btn btn-approve btn-sm"
+              :disabled="actingPostReportId === report.id"
+              @click="actOnPostReport(report, 'keep')"
+            >
+              Looks fine
             </button>
           </div>
         </li>

@@ -42,6 +42,9 @@ return [
 
     'turnstile' => [
         'secret' => env('TURNSTILE_SECRET_KEY'),
+        // The same public key the Vue widget is built with. The app's
+        // check-in page (/app/challenge) is Blade, so it reads it from here.
+        'site_key' => env('VITE_TURNSTILE_SITE_KEY'),
     ],
 
     'google' => [

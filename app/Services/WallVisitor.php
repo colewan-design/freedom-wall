@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\MobileDevice;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Str;
@@ -29,6 +30,11 @@ class WallVisitor
 
     public static function token(Request $request): string
     {
+        // In the app the phone is the visitor; there is no cookie to set.
+        if ($device = MobileDevice::current($request)) {
+            return $device->visitorToken();
+        }
+
         $token = (string) $request->cookie(self::COOKIE, '');
 
         if ($token === '') {

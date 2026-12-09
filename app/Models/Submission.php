@@ -23,6 +23,7 @@ class Submission extends Model
     protected $fillable = [
         'content', 'image_url', 'images', 'ip_hash',
         'risk_score', 'risk_flags', 'risk_checked_at',
+        'receipt_hash',
     ];
 
     // risk_level is deliberately not appended: the public wall selects its own

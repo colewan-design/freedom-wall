@@ -5,18 +5,13 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreSubmissionRequest;
 use App\Models\Submission;
 use App\Models\SubmissionVote;
-use App\Rules\MediaAttachment;
-use App\Services\ContentFilterService;
-use App\Services\ContentRiskService;
-use App\Services\IpHasher;
 use App\Services\TurnstileService;
+use App\Services\Wall\WallWriter;
 use App\Services\WallVisitor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -27,18 +22,12 @@ class SubmissionController extends Controller
 
     public function store(
         StoreSubmissionRequest $request,
-        ContentFilterService $contentFilter,
-        ContentRiskService $contentRisk,
+        WallWriter $writer,
         TurnstileService $turnstile,
-        IpHasher $ipHasher,
     ): RedirectResponse {
-        $content = trim($request->string('content'));
+        $content = $request->string('content')->toString();
 
-        if ($contentFilter->containsBlockedContent($content)) {
-            throw ValidationException::withMessages([
-                'content' => 'Your submission contains content that is not allowed.',
-            ]);
-        }
+        $writer->assertPostAllowed($content);
 
         if (! $turnstile->verify($request->input('captchaToken'), $request->ip())) {
             throw ValidationException::withMessages([
@@ -46,28 +35,14 @@ class SubmissionController extends Controller
             ]);
         }
 
-        $content = $this->withCategoryHashtag($content, $request->string('category')->toString());
-
-        $mediaUrls = [];
-        foreach ($request->file('images', []) as $file) {
-            $filename = Str::uuid().'.'.MediaAttachment::extensionFor($file);
-            $path = $file->storeAs('uploads', $filename, 'public');
-            $mediaUrls[] = Storage::disk('public')->url($path);
-        }
-
         // Advisory only — the submission is stored and queued either way. All
-        // the score decides is where in the queue an admin meets it.
-        $risk = $contentRisk->assess($content);
-
-        Submission::create([
-            'content' => $content,
-            'image_url' => $mediaUrls[0] ?? null,
-            'images' => $mediaUrls ?: null,
-            'ip_hash' => $ipHasher->hash($request->ip()),
-            'risk_score' => $risk->score,
-            'risk_flags' => $risk->isClean() ? null : $risk->flags,
-            'risk_checked_at' => now(),
-        ]);
+        // the risk score decides is where in the queue an admin meets it.
+        [, $risk] = $writer->submit(
+            $content,
+            $request->string('category')->toString(),
+            $request->file('images', []),
+            $request->ip(),
+        );
 
         if ($risk->has('self_harm')) {
             return redirect()->route('wall')
@@ -218,7 +193,7 @@ class SubmissionController extends Controller
      * other one flips it — either way the browser still owns a single row, so
      * no amount of clicking moves a post's score by more than one.
      */
-    public function vote(Request $request, Submission $submission): JsonResponse
+    public function vote(Request $request, Submission $submission, WallWriter $writer): JsonResponse
     {
         abort_unless($submission->status === 'approved', 404);
 
@@ -226,28 +201,11 @@ class SubmissionController extends Controller
             'value' => ['required', 'integer', 'in:1,-1'],
         ]);
 
-        $value = (int) $validated['value'];
-        $token = $this->voterToken($request);
-
-        $existing = SubmissionVote::query()
-            ->where('submission_id', $submission->id)
-            ->where('voter_token', $token)
-            ->first();
-
-        if ($existing && $existing->value === $value) {
-            $existing->delete();
-            $yours = 0;
-        } else {
-            SubmissionVote::updateOrCreate(
-                ['submission_id' => $submission->id, 'voter_token' => $token],
-                ['value' => $value],
-            );
-            $yours = $value;
-        }
+        $result = $writer->votePost($submission, (int) $validated['value'], $this->voterToken($request));
 
         return response()->json([
-            'score' => (int) $submission->votes()->sum('value'),
-            'your_vote' => $yours,
+            'score' => $result['score'],
+            'your_vote' => $result['your_vote'],
         ]);
     }
 
@@ -348,20 +306,4 @@ class SubmissionController extends Controller
             : null;
     }
 
-    /**
-     * Stamp the chosen category hashtag onto the end of the post. Posts that
-     * already end with it (a resubmit, or someone who typed it themselves) are
-     * left alone so the tag never doubles up.
-     */
-    private function withCategoryHashtag(string $content, string $category): string
-    {
-        $hashtag = '#'.$category;
-        $content = rtrim($content);
-
-        if (preg_match('/(^|\s)'.preg_quote($hashtag, '/').'\s*$/i', $content) === 1) {
-            return $content;
-        }
-
-        return $content === '' ? $hashtag : $content."\n\n".$hashtag;
-    }
 }
