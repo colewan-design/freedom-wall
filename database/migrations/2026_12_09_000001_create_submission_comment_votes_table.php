@@ -17,7 +17,9 @@ return new class extends Migration
             $table->tinyInteger('value');
             $table->timestamps();
 
-            $table->unique(['submission_comment_id', 'voter_token']);
+            // Named by hand: the generated name is 66 characters and MySQL
+            // caps identifiers at 64.
+            $table->unique(['submission_comment_id', 'voter_token'], 'submission_comment_votes_voter_unique');
         });
     }
 
