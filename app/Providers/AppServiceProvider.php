@@ -78,6 +78,20 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinutes(10, 6)->by($request->ip());
         });
 
+        // Comments on wall posts go live without review, so they are held to
+        // the forum's reply limits rather than the looser vote ones.
+        RateLimiter::for('wall-comment', function (Request $request) {
+            return Limit::perMinute(10)->by($request->ip().'|'.$request->session()->getId());
+        });
+
+        RateLimiter::for('wall-comment-vote', function (Request $request) {
+            return Limit::perMinute(60)->by($request->ip().'|'.$request->session()->getId());
+        });
+
+        RateLimiter::for('wall-comment-report', function (Request $request) {
+            return Limit::perMinutes(10, 6)->by($request->ip());
+        });
+
         // JobRadar. Sharing a link lands in a moderated queue, so it is held
         // about as tight as a wall submission; monitors re-scan the board on
         // every save, which is the expensive part.

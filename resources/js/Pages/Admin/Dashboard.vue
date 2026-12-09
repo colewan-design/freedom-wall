@@ -402,6 +402,46 @@ function reportedText(report) {
   return report.target === 'reply' ? report.reply?.body : report.thread?.title;
 }
 
+// Comments on wall posts. They go live without review, so this queue holds
+// what readers reported plus what the risk check held back before anyone saw
+// it ("auto-held"). One call per comment: hide it, or let it stand.
+const commentReports = ref([]);
+const loadingCommentReports = ref(true);
+const actingCommentReportId = ref(null);
+
+async function loadCommentReports() {
+  loadingCommentReports.value = true;
+
+  try {
+    const data = await adminApi.getWallCommentReports();
+    commentReports.value = data.items;
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    loadingCommentReports.value = false;
+  }
+}
+
+async function actOnCommentReport(report, action) {
+  actingCommentReportId.value = report.id;
+
+  try {
+    if (action === 'hide') {
+      await adminApi.hideWallComment(report.comment.id);
+      showBanner('Comment hidden from the post.', 'info');
+    } else {
+      await adminApi.restoreWallComment(report.comment.id);
+      showBanner(report.comment.status === 'held' ? 'Comment released to the post.' : 'Report dismissed.', 'info');
+    }
+
+    await loadCommentReports();
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    actingCommentReportId.value = null;
+  }
+}
+
 // Unique visitors. Its own request and its own state: the stat cards above
 // animate a fixed set of keys, and these numbers are not moderation work.
 const visits = ref(null);
@@ -426,6 +466,7 @@ onMounted(() => {
   loadPending();
   loadApproved();
   loadReports();
+  loadCommentReports();
   loadVisits();
 });
 </script>
@@ -808,6 +849,62 @@ onMounted(() => {
               @click="actOnReport(report, 'dismiss')"
             >
               Looks fine
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Wall comments</h2>
+      <p class="hint">
+        Comments go live without review. This queue holds what readers reported, plus comments the
+        risk check held back (contact details, or a high risk score) that nobody else can see yet.
+        "Looks fine" lets a comment stand; hiding never deletes.
+      </p>
+
+      <div v-if="loadingCommentReports" class="skeleton-list">
+        <div class="skeleton-card" v-for="n in 2" :key="n">
+          <div class="skeleton-line skeleton-line--full"></div>
+          <div class="skeleton-line skeleton-line--half"></div>
+        </div>
+      </div>
+
+      <p v-else-if="commentReports.length === 0" class="hint">Nothing reported or held. The comments are quiet.</p>
+
+      <ul v-else class="queue">
+        <li v-for="report in commentReports" :key="report.id" class="item">
+          <p class="report-meta">
+            <span class="report-tag">{{ report.comment?.status === 'held' ? 'held' : 'comment' }}</span>
+            <span class="report-reason">{{ report.reason.replace('-', ' ') }}</span>
+            <time :datetime="report.created_at">{{ formatDateTime(report.created_at) }}</time>
+          </p>
+
+          <p class="static-content">{{ report.comment?.body }}</p>
+
+          <div class="actions">
+            <a
+              v-if="report.comment"
+              class="btn btn-secondary btn-sm"
+              :href="`/wall/${report.comment.submission_id}`"
+              target="_blank"
+              rel="noopener"
+            >
+              Open post
+            </a>
+            <button
+              class="btn btn-reject btn-sm"
+              :disabled="actingCommentReportId === report.id"
+              @click="actOnCommentReport(report, 'hide')"
+            >
+              Hide comment
+            </button>
+            <button
+              class="btn btn-approve btn-sm"
+              :disabled="actingCommentReportId === report.id"
+              @click="actOnCommentReport(report, 'restore')"
+            >
+              {{ report.comment?.status === 'held' ? 'Release' : 'Looks fine' }}
             </button>
           </div>
         </li>

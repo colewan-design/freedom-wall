@@ -10,11 +10,11 @@ use App\Services\ContentFilterService;
 use App\Services\ContentRiskService;
 use App\Services\IpHasher;
 use App\Services\TurnstileService;
+use App\Services\WallVisitor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -24,19 +24,6 @@ use Inertia\Response;
 class SubmissionController extends Controller
 {
     private const WALL_POST_LIMIT = 50;
-
-    /**
-     * Who cast a vote. Nobody signs in here, so a voter is a browser: a token
-     * in a year-long cookie, mirrored into the session so the first response
-     * of a visit can use it before the cookie comes back. Paired with the
-     * unique index on (submission_id, voter_token), a browser holds at most
-     * one vote per post however many times the arrows are pressed.
-     */
-    private const VOTER_COOKIE = 'fw_voter';
-
-    private const VOTER_KEY = 'wall_voter';
-
-    private const VOTER_COOKIE_MINUTES = 60 * 24 * 365;
 
     public function store(
         StoreSubmissionRequest $request,
@@ -105,6 +92,7 @@ class SubmissionController extends Controller
             ->withCount([
                 'votes as upvotes' => fn ($votes) => $votes->where('value', 1),
                 'votes as downvotes' => fn ($votes) => $votes->where('value', -1),
+                'comments as comment_count' => fn ($comments) => $comments->visible(),
             ])
             ->get();
 
@@ -264,30 +252,13 @@ class SubmissionController extends Controller
     }
 
     /**
-     * The browser's vote identity. Read from the cookie first so it survives
-     * the session window; the session copy covers the request that mints it.
-     *
-     * Clearing cookies hands someone a fresh identity. The alternative — tying
-     * a vote to the hashed IP — would stop that, but it would also let the
-     * first student on the campus network speak for everyone behind it, so the
-     * cookie is the honest trade.
+     * The browser's vote identity. Paired with the unique index on
+     * (submission_id, voter_token), a browser holds at most one vote per post
+     * however many times the arrows are pressed.
      */
     private function voterToken(Request $request): string
     {
-        $token = (string) $request->cookie(self::VOTER_COOKIE, '');
-
-        if ($token === '') {
-            $token = (string) $request->session()->get(self::VOTER_KEY, '');
-        }
-
-        if ($token === '') {
-            $token = (string) Str::uuid();
-        }
-
-        $request->session()->put(self::VOTER_KEY, $token);
-        Cookie::queue(self::VOTER_COOKIE, $token, self::VOTER_COOKIE_MINUTES);
-
-        return $token;
+        return WallVisitor::token($request);
     }
 
     /**

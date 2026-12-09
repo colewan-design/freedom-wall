@@ -45,6 +45,11 @@ class Submission extends Model
         return $this->hasMany(SubmissionVote::class);
     }
 
+    public function comments(): HasMany
+    {
+        return $this->hasMany(SubmissionComment::class);
+    }
+
     public function scopePending(Builder $query): void
     {
         $query->where('status', 'pending');

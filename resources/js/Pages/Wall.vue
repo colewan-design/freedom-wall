@@ -1,18 +1,31 @@
 <script setup>
-import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import DirectoryLayout from '../Layouts/DirectoryLayout.vue';
 import TurnstileWidget from '../Components/TurnstileWidget.vue';
+import WallMedia from '../Components/WallMedia.vue';
+import WallVote from '../Components/WallVote.vue';
 import { timeAgo } from '../lib/date';
 import {
   ACCEPTED_UPLOAD_TYPES,
   describeAttachments,
-  isVideoUrl,
   MAX_VIDEO_SECONDS,
   validateAttachments,
 } from '../lib/media';
 import { hashtagError, MAX_HASHTAG_LENGTH, normalizeHashtag } from '../lib/hashtag';
 import { EXTERNAL_APPS } from '../lib/apps';
+import {
+  excerpt,
+  formatCount,
+  markOpenedFromFeed,
+  postBody,
+  postCategory,
+  postUrl,
+  shareLink,
+  tagInitial,
+  takeFeedStale,
+  useWallVotes,
+} from '../lib/wall';
 
 // The rail teases a few; /tools lists every one of them.
 const SIDEBAR_APPS = EXTERNAL_APPS.slice(0, 4);
@@ -162,6 +175,12 @@ onMounted(() => {
   if (window.location.hash === '#composer') {
     openComposerModal();
   }
+
+  // Back from a post page restores this page from history, comment counts
+  // and all. If a comment went in over there, those counts are now stale.
+  if (takeFeedStale()) {
+    router.reload({ only: ['posts'], preserveScroll: true });
+  }
 });
 
 // The shell's search box writes straight into this ref, so filtering stays
@@ -174,19 +193,39 @@ const filteredPosts = computed(() => {
   return props.posts.filter((post) => post.content?.toLowerCase().includes(query));
 });
 
+// --- Feed sort ---------------------------------------------------------------
+// Re-orders the posts already on the page rather than asking for new ones: the
+// feed is the newest fifty, and the leaderboard above already covers the best
+// of all time. Sorted on the server's numbers, not the live ones, so a post
+// does not jump out from under the cursor the moment someone votes on it.
+
+const FEED_SORTS = [
+  { id: 'new', label: 'New' },
+  { id: 'top', label: 'Top' },
+  { id: 'discussed', label: 'Most discussed' },
+];
+
+const feedSort = ref('new');
+
+const sortedPosts = computed(() => {
+  const posts = filteredPosts.value;
+  if (feedSort.value === 'new') return posts;
+
+  // The incoming order is newest first, so the original index breaks ties
+  // toward the fresher post.
+  const rank = feedSort.value === 'top'
+    ? (post) => Number(post.score ?? 0)
+    : (post) => Number(post.comment_count ?? 0);
+
+  return posts
+    .map((post, index) => ({ post, index }))
+    .sort((a, b) => rank(b.post) - rank(a.post) || a.index - b.index)
+    .map(({ post }) => post);
+});
+
 // --- Votes -----------------------------------------------------------------
-// The server owns the score. Each row starts from what the page was given and
-// is corrected by whatever the vote endpoint returns, so two tabs cannot drift
-// apart for longer than one click.
 
-const votes = reactive({});
-
-function voteFor(post) {
-  if (!votes[post.id]) {
-    votes[post.id] = { score: Number(post.score ?? 0), yours: Number(post.your_vote ?? 0) };
-  }
-  return votes[post.id];
-}
+const { seed, voteFor, castVote, voteTally, voteError } = useWallVotes();
 
 // Seed from props up front: a watcher would miss the posts the page opened on.
 // The board is seeded too, so a post sitting in both shares one entry and the
@@ -194,47 +233,11 @@ function voteFor(post) {
 watch(
   () => [props.posts, props.postBoard],
   () => {
-    const seed = (post) => {
-      votes[post.id] = { score: Number(post.score ?? 0), yours: Number(post.your_vote ?? 0) };
-    };
     props.posts.forEach(seed);
     Object.values(props.postBoard ?? {}).forEach((rows) => rows.forEach(seed));
   },
   { immediate: true, deep: true },
 );
-
-const voting = reactive({});
-
-async function castVote(post, value) {
-  if (voting[post.id]) return;
-
-  const vote = voteFor(post);
-  const before = { ...vote };
-
-  // Pressing the lit arrow takes the vote back; the other one flips it.
-  const next = vote.yours === value ? 0 : value;
-  vote.score += next - vote.yours;
-  vote.yours = next;
-  voting[post.id] = true;
-
-  try {
-    const { data } = await window.axios.post(route('submissions.vote', post.id), { value });
-    vote.score = Number(data.score);
-    vote.yours = Number(data.your_vote);
-  } catch (error) {
-    Object.assign(vote, before);
-    voteError.value = error.response?.status === 429
-      ? 'You are voting too fast. Give it a moment.'
-      : 'That vote did not go through. Try again.';
-    window.clearTimeout(voteErrorTimer);
-    voteErrorTimer = window.setTimeout(() => { voteError.value = ''; }, 4000);
-  } finally {
-    voting[post.id] = false;
-  }
-}
-
-const voteError = ref('');
-let voteErrorTimer = null;
 
 // --- Saves -----------------------------------------------------------------
 // A personal bookmark with no account behind it, kept on the device the same
@@ -267,37 +270,42 @@ function toggleSave(post) {
   }
 }
 
-function postCategory(post) {
-  return post.content?.match(/#([\w-]+)\s*$/i)?.[1] ?? 'community';
-}
-
-function postBody(post) {
-  return post.content?.replace(/\s*#[\w-]+\s*$/i, '').trim() ?? '';
-}
-
+// Shares the post's own page, so whoever opens the link lands on the post and
+// its comments rather than somewhere in a feed that has since moved on.
 async function sharePost(post) {
-  const url = `${window.location.origin}/wall#post-${post.id}`;
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: 'BSU Freedom Wall', text: post.content, url });
-      return;
-    } catch {
-      // user cancelled or share failed, fall through to clipboard
-    }
+  if (await shareLink(postUrl(post), postBody(post))) flash('Link copied.');
+}
+
+const notice = ref('');
+let noticeTimer = null;
+
+function flash(message) {
+  notice.value = message;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { notice.value = ''; }, 3000);
+}
+
+// --- Opening a post ----------------------------------------------------------
+// The whole card opens the post, the way a feed of links behaves. Anything in
+// it that does its own thing — a button, a link, a video, selected text — is
+// left to do that thing instead.
+
+function openPost(post, event) {
+  if (event.target.closest('a, button, video, input, textarea, select')) return;
+  if (window.getSelection()?.toString()) return;
+
+  markOpenedFromFeed();
+
+  if (event.metaKey || event.ctrlKey) {
+    window.open(route('wall.show', post.id), '_blank', 'noopener');
+    return;
   }
-  await navigator.clipboard?.writeText(url);
+
+  router.visit(route('wall.show', post.id));
 }
 
-// --- Hashtag furniture -----------------------------------------------------
-// The leaderboard, the featured card and the rail directory all label posts by
-// their hashtag, so the blurbs and the tile letters are defined once here.
-
-function tagInitial(tag) {
-  return (tag ?? '?').charAt(0).toUpperCase();
-}
-
-function formatCount(value) {
-  return Number(value ?? 0).toLocaleString();
+function commentLabel(count) {
+  return `${formatCount(count)} ${Number(count) === 1 ? 'comment' : 'comments'}`;
 }
 
 const BOARD_TABS = [
@@ -313,23 +321,6 @@ const boardRows = computed(() => props.postBoard?.[boardTab.value] ?? []);
 const boardTabLabel = computed(
   () => BOARD_TABS.find((tab) => tab.id === boardTab.value)?.label.toLowerCase() ?? '',
 );
-
-// Up and down counted separately: a net score shows "0" on a post five people
-// liked and five didn't, which reads as nobody voting. The server counted
-// with this browser's vote as it stood on page load; swap that out for the
-// live one so pressing an arrow moves the count at once.
-function voteTally(post) {
-  const was = Number(post.your_vote ?? 0);
-  const now = voteFor(post).yours;
-  return {
-    up: Number(post.upvotes ?? 0) - (was === 1 ? 1 : 0) + (now === 1 ? 1 : 0),
-    down: Number(post.downvotes ?? 0) - (was === -1 ? 1 : 0) + (now === -1 ? 1 : 0),
-  };
-}
-
-// A board row links to its post only when that post is one of the fifty the
-// feed rendered; an older one has no anchor on the page to jump to.
-const feedIds = computed(() => new Set(props.posts.map((post) => post.id)));
 
 function applyTag(tag) {
   search.value = search.value === tag ? '' : tag;
@@ -357,14 +348,10 @@ const featuredPost = computed(() => {
 
 const proofTags = computed(() => props.posts.slice(0, 4).map((post) => tagInitial(postCategory(post))));
 
-function excerpt(text, length = 80) {
-  const clean = (text ?? '').replace(/\s+/g, ' ').trim();
-  return clean.length > length ? `${clean.slice(0, length).trim()}…` : clean;
-}
-
 // --- Feed plumbing ---------------------------------------------------------
+// A long post is clamped in the feed and read in full on its own page, so all
+// the feed needs to know is which ones were actually cut short.
 
-const expandedPosts = reactive({});
 const overflowingPosts = reactive({});
 const contentEls = {};
 
@@ -378,21 +365,14 @@ function checkContentOverflow(id) {
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       const el = contentEls[id];
-      if (!el || expandedPosts[id]) return;
+      if (!el) return;
       overflowingPosts[id] = el.scrollHeight > el.clientHeight + 2;
     });
   });
 }
 
-function toggleExpand(post) {
-  expandedPosts[post.id] = !expandedPosts[post.id];
-  if (!expandedPosts[post.id]) {
-    nextTick(() => checkContentOverflow(post.id));
-  }
-}
-
 watch(
-  filteredPosts,
+  sortedPosts,
   (posts) => {
     nextTick(() => {
       posts.forEach((post) => checkContentOverflow(post.id));
@@ -401,77 +381,24 @@ watch(
   { immediate: true },
 );
 
-// The feed is dealt across columns rather than laid out row by row: a grid row
-// is as tall as its tallest card, which left a hole under every short post once
-// one of its neighbours carried a photo. Dealing 1 top-left, 2 top-right, 3
-// under 1 keeps the newest at the top while each column packs to its own height.
-const wallEl = ref(null);
-const columnCount = ref(2);
-let columnObserver = null;
-
-onMounted(() => {
-  if (!window.ResizeObserver || !wallEl.value) return;
-  columnObserver = new ResizeObserver(([entry]) => {
-    columnCount.value = entry.contentRect.width < 720 ? 1 : 2;
-  });
-  columnObserver.observe(wallEl.value);
-});
-
-onBeforeUnmount(() => columnObserver?.disconnect());
-
-const feedColumns = computed(() => {
-  const columns = Array.from({ length: columnCount.value }, () => []);
-  filteredPosts.value.forEach((post, index) => {
-    columns[index % columnCount.value].push({ post, index });
-  });
-  return columns;
-});
-
 // Entrance stagger caps out a few steps down the page so late cards don't crawl in.
 function riseDelay(index) {
   return { '--i': Math.min(index, 4) };
 }
 
-const lightbox = reactive({ open: false, images: [], index: 0 });
-
-function openLightbox(post, index) {
-  lightbox.images = post.image_urls;
-  lightbox.index = index;
-  lightbox.open = true;
+function onKeydown(e) {
+  if (e.key === 'Escape' && composerModalOpen.value) closeComposerModal();
 }
 
-function closeLightbox() {
-  lightbox.open = false;
-}
-
-function nextImage() {
-  lightbox.index = (lightbox.index + 1) % lightbox.images.length;
-}
-
-function prevImage() {
-  lightbox.index = (lightbox.index - 1 + lightbox.images.length) % lightbox.images.length;
-}
-
-function onLightboxKeydown(e) {
-  if (e.key === 'Escape' && composerModalOpen.value) {
-    closeComposerModal();
-    return;
-  }
-  if (!lightbox.open) return;
-  if (e.key === 'Escape') closeLightbox();
-  else if (e.key === 'ArrowRight') nextImage();
-  else if (e.key === 'ArrowLeft') prevImage();
-}
-
-onMounted(() => window.addEventListener('keydown', onLightboxKeydown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
   <Head title="News Feed" />
 
   <DirectoryLayout v-model:search="search">
-    <div ref="wallEl" class="wall">
+    <div class="wall">
       <!-- Support note ------------------------------------------------------
            Shown when a submission read as someone in trouble. It sits on the
            page rather than in the composer because the composer closes the
@@ -538,38 +465,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
             <p class="spotlight-sub">Posted {{ timeAgo(featuredPost.reviewed_at) }}</p>
           </div>
 
-          <span class="vote">
-            <button
-              type="button"
-              class="vote-arrow"
-              :class="{ on: voteFor(featuredPost).yours === 1 }"
-              :aria-pressed="voteFor(featuredPost).yours === 1"
-              aria-label="Upvote this post"
-              @click="castVote(featuredPost, 1)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="m6 14 6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <b :class="{ up: voteTally(featuredPost).up > 0 }" :aria-label="`${voteTally(featuredPost).up} upvotes`">{{ voteTally(featuredPost).up }}</b>
-            <b :class="{ down: voteTally(featuredPost).down > 0 }" :aria-label="`${voteTally(featuredPost).down} downvotes`">{{ voteTally(featuredPost).down ? `-${voteTally(featuredPost).down}` : 0 }}</b>
-            <button
-              type="button"
-              class="vote-arrow"
-              :class="{ on: voteFor(featuredPost).yours === -1 }"
-              :aria-pressed="voteFor(featuredPost).yours === -1"
-              aria-label="Downvote this post"
-              @click="castVote(featuredPost, -1)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="m6 10 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </span>
+          <WallVote
+            stacked
+            :up="voteTally(featuredPost).up"
+            :down="voteTally(featuredPost).down"
+            :yours="voteFor(featuredPost).yours"
+            @vote="(value) => castVote(featuredPost, value)"
+          />
 
-          <a :href="`#post-${featuredPost.id}`" class="btn btn-green btn-sm">
+          <Link :href="route('wall.show', featuredPost.id)" class="btn btn-green btn-sm" @click="markOpenedFromFeed">
             Read post <span aria-hidden="true">&rarr;</span>
-          </a>
+          </Link>
         </div>
       </section>
 
@@ -606,41 +512,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
                 <i aria-hidden="true">•</i>
                 <span>Anonymous</span>
               </p>
-              <a v-if="feedIds.has(row.id)" class="board-name" :href="`#post-${row.id}`">
+              <Link class="board-name" :href="route('wall.show', row.id)" @click="markOpenedFromFeed">
                 {{ excerpt(postBody(row), 64) }}
-              </a>
-              <p v-else class="board-name as-text">{{ excerpt(postBody(row), 64) }}</p>
+              </Link>
               <p class="board-sub">Posted {{ timeAgo(row.reviewed_at) }}</p>
             </div>
 
-            <span class="vote">
-              <button
-                type="button"
-                class="vote-arrow"
-                :class="{ on: voteFor(row).yours === 1 }"
-                :aria-pressed="voteFor(row).yours === 1"
-                aria-label="Upvote this post"
-                @click="castVote(row, 1)"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="m6 14 6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-              <b :class="{ up: voteTally(row).up > 0 }" :aria-label="`${voteTally(row).up} upvotes`">{{ voteTally(row).up }}</b>
-              <b :class="{ down: voteTally(row).down > 0 }" :aria-label="`${voteTally(row).down} downvotes`">{{ voteTally(row).down ? `-${voteTally(row).down}` : 0 }}</b>
-              <button
-                type="button"
-                class="vote-arrow"
-                :class="{ on: voteFor(row).yours === -1 }"
-                :aria-pressed="voteFor(row).yours === -1"
-                aria-label="Downvote this post"
-                @click="castVote(row, -1)"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="m6 10 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-            </span>
+            <WallVote
+              stacked
+              :up="voteTally(row).up"
+              :down="voteTally(row).down"
+              :yours="voteFor(row).yours"
+              @vote="(value) => castVote(row, value)"
+            />
           </li>
         </ol>
 
@@ -683,127 +567,108 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
         <span class="composer-post">Post</span>
       </section>
 
+      <div class="feed-tabs" role="group" aria-label="Sort the feed">
+        <button
+          v-for="option in FEED_SORTS"
+          :key="option.id"
+          type="button"
+          :class="{ active: feedSort === option.id }"
+          :aria-pressed="feedSort === option.id"
+          @click="feedSort = option.id"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+
       <p v-if="voteError" class="vote-error" role="status">{{ voteError }}</p>
 
-      <p v-if="filteredPosts.length === 0" class="empty">
+      <p v-if="sortedPosts.length === 0" class="empty">
         {{ posts.length === 0 ? 'No approved posts yet.' : 'No posts match your search.' }}
       </p>
 
-      <div v-else class="feed-grid" :style="{ '--cols': columnCount }">
-        <div v-for="(column, columnIndex) in feedColumns" :key="columnIndex" class="feed-col">
+      <!-- One column, newest first, each post a row that opens its own page —
+           the shape of a link aggregator's feed. -->
+      <div v-else class="feed">
         <article
-          v-for="{ post, index } in column"
+          v-for="(post, index) in sortedPosts"
           :id="`post-${post.id}`"
           :key="post.id"
           class="post rise"
           :class="{ 'is-featured': featuredPost && post.id === featuredPost.id }"
           :style="riseDelay(index + 4)"
+          @click="openPost(post, $event)"
         >
           <div class="post-head">
-            <img src="/images/branding/bsufw-mark-64.png" alt="" class="post-avatar" />
-            <div class="post-head-text">
-              <span class="post-name">
-                BSU Freedom Wall
-                <svg class="post-verified" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M9.5 12.5 11 14l4-4.5M12 3.5l1.9 1.02 2.15-.35 1.06 1.9 1.9 1.06-.35 2.15L20.5 11l-1.02 1.9.35 2.15-1.9 1.06-1.06 1.9-2.15-.35L12 20.5l-1.9-1.02-2.15.35-1.06-1.9-1.9-1.06.35-2.15L3.5 12l1.02-1.9-.35-2.15 1.9-1.06 1.06-1.9 2.15.35L12 3.5Z"
-                    fill="currentColor"
-                  />
-                  <path d="m9.2 12.4 1.8 1.8 3.8-4.2" stroke="var(--d-card)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </span>
-              <span class="post-meta">
-                <button type="button" class="post-tag" @click="applyTag(postCategory(post))">#{{ postCategory(post) }}</button>
-                <i aria-hidden="true">•</i>
-                <time>{{ timeAgo(post.reviewed_at) }}</time>
-              </span>
-            </div>
+            <span class="tile tile-sm post-tile" aria-hidden="true">{{ tagInitial(postCategory(post)) }}</span>
+            <button type="button" class="post-tag" @click="applyTag(postCategory(post))">#{{ postCategory(post) }}</button>
+            <i aria-hidden="true">•</i>
+            <time :datetime="post.reviewed_at">{{ timeAgo(post.reviewed_at) }}</time>
+            <span v-if="featuredPost && post.id === featuredPost.id" class="post-flag">Featured</span>
           </div>
 
-          <div class="post-body">
-            <p
-              :ref="registerContent(post.id)"
-              class="post-content"
-              :class="{ clamped: !expandedPosts[post.id] }"
-            >{{ postBody(post) }}</p>
-            <button
-              v-if="overflowingPosts[post.id] || expandedPosts[post.id]"
-              type="button"
-              class="post-seemore"
-              @click="toggleExpand(post)"
-            >
-              {{ expandedPosts[post.id] ? 'see less' : 'see more' }}
-            </button>
-          </div>
+          <Link
+            :href="route('wall.show', post.id)"
+            class="post-link"
+            @click="markOpenedFromFeed"
+          >
+            <p :ref="registerContent(post.id)" class="post-content">{{ postBody(post) }}</p>
+          </Link>
+          <Link
+            v-if="overflowingPosts[post.id]"
+            :href="route('wall.show', post.id)"
+            class="post-seemore"
+            @click="markOpenedFromFeed"
+          >
+            Read more
+          </Link>
 
-          <div v-if="post.image_urls?.length" class="photo-grid" :class="`tiles-${Math.min(post.image_urls.length, 4)}`">
-            <button
-              v-for="(imageUrl, imageIndex) in post.image_urls.slice(0, 4)"
-              :key="imageIndex"
-              type="button"
-              class="photo-tile"
-              @click="openLightbox(post, imageIndex)"
-            >
-              <template v-if="isVideoUrl(imageUrl)">
-                <video :src="imageUrl" class="photo-video" muted playsinline preload="metadata" />
-                <span class="photo-play" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z" /></svg>
-                </span>
-              </template>
-              <img v-else :src="imageUrl" alt="" loading="lazy" />
-              <span v-if="imageIndex === 3 && post.image_urls.length > 4" class="photo-more">
-                +{{ post.image_urls.length - 4 }}
-              </span>
-            </button>
+          <div v-if="post.image_urls?.length" class="post-media">
+            <WallMedia :urls="post.image_urls" />
           </div>
 
           <div class="post-actions">
-            <span class="vote vote-inline">
-              <button
-                type="button"
-                class="vote-arrow"
-                :class="{ on: voteFor(post).yours === 1 }"
-                :aria-pressed="voteFor(post).yours === 1"
-                aria-label="Upvote this post"
-                @click="castVote(post, 1)"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="m6 14 6-6 6 6" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-              <b :class="{ up: voteTally(post).up > 0 }" :aria-label="`${voteTally(post).up} upvotes`">{{ voteTally(post).up }}</b>
-              <b :class="{ down: voteTally(post).down > 0 }" :aria-label="`${voteTally(post).down} downvotes`">{{ voteTally(post).down ? `-${voteTally(post).down}` : 0 }}</b>
-              <button
-                type="button"
-                class="vote-arrow"
-                :class="{ on: voteFor(post).yours === -1 }"
-                :aria-pressed="voteFor(post).yours === -1"
-                aria-label="Downvote this post"
-                @click="castVote(post, -1)"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path d="m6 10 6 6 6-6" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
-            </span>
-            <button type="button" class="action" @click="sharePost(post)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="18" cy="5" r="2.4" stroke="currentColor" stroke-width="1.4" />
-                <circle cx="6" cy="12" r="2.4" stroke="currentColor" stroke-width="1.4" />
-                <circle cx="18" cy="19" r="2.4" stroke="currentColor" stroke-width="1.4" />
-                <path d="m8.1 10.8 7.8-4.6M8.1 13.2l7.8 4.6" stroke="currentColor" stroke-width="1.4" />
+            <WallVote
+              class="pill-vote"
+              :up="voteTally(post).up"
+              :down="voteTally(post).down"
+              :yours="voteFor(post).yours"
+              @vote="(value) => castVote(post, value)"
+            />
+
+            <Link
+              :href="`${route('wall.show', post.id)}#comments`"
+              class="pill"
+              :aria-label="commentLabel(post.comment_count ?? 0)"
+              @click="markOpenedFromFeed"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 1 1 20 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
               </svg>
-              <span>Share</span>
+              <span>{{ formatCount(post.comment_count ?? 0) }}</span>
+            </Link>
+
+            <button type="button" class="pill" @click="sharePost(post)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 4v11M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="pill-label">Share</span>
             </button>
-            <button type="button" class="action" :class="{ active: isSaved(post) }" @click="toggleSave(post)">
-              <svg width="14" height="14" viewBox="0 0 24 24" :fill="isSaved(post) ? 'currentColor' : 'none'" aria-hidden="true">
-                <path d="M6 4h12v16l-6-4-6 4V4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+
+            <button
+              type="button"
+              class="pill"
+              :class="{ active: isSaved(post) }"
+              :aria-pressed="isSaved(post)"
+              :aria-label="isSaved(post) ? 'Saved' : 'Save'"
+              @click="toggleSave(post)"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" :fill="isSaved(post) ? 'currentColor' : 'none'" aria-hidden="true">
+                <path d="M6 4h12v16l-6-4-6 4V4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
               </svg>
-              <span>{{ isSaved(post) ? 'Saved' : 'Save' }}</span>
+              <span class="pill-label">{{ isSaved(post) ? 'Saved' : 'Save' }}</span>
             </button>
           </div>
         </article>
-        </div>
       </div>
     </div>
 
@@ -888,53 +753,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
   </DirectoryLayout>
 
   <Teleport to="body">
-    <div v-if="lightbox.open" class="lightbox" @click.self="closeLightbox">
-      <button type="button" class="lightbox-close" aria-label="Close" @click="closeLightbox">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-        </svg>
-      </button>
-
-      <button
-        v-if="lightbox.images.length > 1"
-        type="button"
-        class="lightbox-nav prev"
-        aria-label="Previous image"
-        @click.stop="prevImage"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M15 5 8 12l7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-
-      <video
-        v-if="isVideoUrl(lightbox.images[lightbox.index])"
-        :key="lightbox.images[lightbox.index]"
-        :src="lightbox.images[lightbox.index]"
-        class="lightbox-image"
-        controls
-        autoplay
-        playsinline
-        @click.stop
-      />
-      <img v-else :src="lightbox.images[lightbox.index]" alt="" class="lightbox-image" />
-
-      <button
-        v-if="lightbox.images.length > 1"
-        type="button"
-        class="lightbox-nav next"
-        aria-label="Next image"
-        @click.stop="nextImage"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-
-      <div v-if="lightbox.images.length > 1" class="lightbox-counter">
-        {{ lightbox.index + 1 }} / {{ lightbox.images.length }}
-      </div>
-    </div>
+    <p v-if="notice" class="wall-toast" role="status">{{ notice }}</p>
   </Teleport>
 
   <Teleport to="body">
@@ -1340,86 +1159,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onLightboxKeydown));
   color: var(--d-muted);
 }
 
-/* --- Vote pill ------------------------------------------------------------ */
-
-/* Up arrow, score, down arrow. Stacked on the spotlight card where it reads
-   as the reference's vote box, laid out in a row inside the feed's action
-   bar where a column would stretch it. */
-.vote {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.05rem;
-  min-width: 2.6rem;
-  padding: 0.2rem 0.3rem;
-  border: 1px solid var(--d-line);
-  border-radius: var(--d-r-md);
-  background: var(--d-card);
-  color: var(--d-muted);
-}
-
-.vote-inline {
-  flex-direction: row;
-  gap: 0.15rem;
-  min-width: 0;
-  padding: 0.12rem 0.25rem;
-  border-radius: var(--d-r-pill);
-}
-
-.vote b {
-  min-width: 1.1rem;
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--d-ink);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.vote b.up {
-  color: var(--d-green-text);
-}
-
-.vote b.down {
-  /* A light red: the dark one this replaced all but vanished on the card. */
-  color: #f87171;
-}
-
-.vote-arrow {
-  display: inline-flex;
-  padding: 0.15rem;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--d-muted);
-  cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-
-.vote-arrow:hover {
-  background: var(--d-soft);
-  color: var(--d-ink);
-}
-
-/* Your own vote needs to read at a glance, and colour alone is thin at this
-   size. The tint is mixed from currentColor so it follows the arrow in both
-   themes; a browser without color-mix just keeps the colour change. */
-.vote-arrow.on {
-  color: var(--d-green-text);
-  background: color-mix(in srgb, currentColor 16%, transparent);
-}
-
-.vote-arrow.on:last-child {
-  color: #e05252;
-}
-
-.vote-arrow.on:hover {
-  background: color-mix(in srgb, currentColor 26%, transparent);
-}
-
-.vote-static {
-  padding: 0.35rem 0.4rem;
-  background: transparent;
-}
+/* --- Vote errors ---------------------------------------------------------- */
+/* The vote pill itself lives in Components/WallVote.vue. */
 
 .vote-error {
   margin: 0;
@@ -1545,10 +1286,6 @@ a.board-name:hover {
   text-decoration: underline;
 }
 
-.board-name.as-text {
-  cursor: default;
-}
-
 .board-sub {
   margin: 0;
   overflow: hidden;
@@ -1631,255 +1368,225 @@ a.board-name:hover {
   font-weight: 700;
 }
 
-.feed-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
-  align-items: start;
-  gap: 0.85rem;
+/* Sort tabs over the feed: plain words, the active one underlined. */
+.feed-tabs {
+  display: flex;
+  gap: 1.2rem;
+  border-bottom: 1px solid var(--d-line);
 }
 
-.feed-col {
+.feed-tabs button {
+  position: relative;
+  padding: 0.55rem 0 0.65rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--d-muted);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.feed-tabs button:hover {
+  color: var(--d-ink);
+}
+
+.feed-tabs button.active {
+  color: var(--d-ink);
+}
+
+.feed-tabs button.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--d-green);
+}
+
+/* The feed is one column of rows on the page canvas, split by hairlines. A
+   row lights up on hover and the whole of it opens the post. */
+.feed {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
-  min-width: 0;
 }
 
 .post {
+  position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0.9rem 1rem 0.65rem;
-  background: var(--d-card);
-  border: 1px solid var(--d-line);
+  gap: 0.55rem;
+  margin: 0 -0.75rem;
+  padding: 0.8rem 0.75rem 0.75rem;
   border-radius: var(--d-r-lg);
-  box-shadow: var(--d-shadow);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s var(--b-ease);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+/* The divider sits inside the row's padding so it lines up with the text,
+   not with the hover box. */
+.post + .post::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0.75rem;
+  right: 0.75rem;
+  height: 1px;
+  background: var(--d-line);
 }
 
 .post:hover {
-  border-color: var(--d-line-strong);
-  box-shadow: var(--d-shadow-lift);
-  transform: translateY(-2px);
+  background: var(--d-card);
 }
 
-.post.is-featured {
-  border-color: var(--d-green);
+.post:hover::before,
+.post:hover + .post::before {
+  opacity: 0;
 }
 
 .post-head {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  margin-bottom: 0.6rem;
-}
-
-.post-avatar {
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--d-r-sm);
-  object-fit: cover;
-  flex-shrink: 0;
-}
-
-.post-head-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.post-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 0.85rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--d-ink);
-}
-
-.post-verified {
-  color: var(--d-green);
-  flex-shrink: 0;
-}
-
-.post-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.73rem;
+  gap: 0.4rem;
+  font-size: 0.76rem;
   color: var(--d-muted);
 }
 
-.post-meta i {
+.post-head i {
   font-style: normal;
   color: var(--d-faint);
 }
 
+.post-tile {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  font-size: 0.66rem;
+}
+
 .post-tag {
+  position: relative;
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
-  font-size: 0.73rem;
-  font-weight: 650;
-  color: var(--d-green-text);
+  font-weight: 700;
+  color: var(--d-ink);
   cursor: pointer;
 }
 
 .post-tag:hover {
+  color: var(--d-green-text);
   text-decoration: underline;
 }
 
-.post-body {
-  flex: 1;
+.post-flag {
+  margin-left: auto;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--d-r-pill);
+  background: var(--d-green-tint);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--d-green-text);
+}
+
+.post-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
 }
 
 .post-content {
-  margin: 0;
-  font-size: 0.9rem;
-  line-height: 1.55;
-  color: var(--d-ink-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.post-content.clamped {
   display: -webkit-box;
+  margin: 0;
   -webkit-line-clamp: 6;
   line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  font-size: 0.95rem;
+  line-height: 1.55;
+  color: var(--d-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .post-seemore {
-  margin-top: 0.2rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
+  align-self: flex-start;
+  margin-top: -0.3rem;
   font-size: 0.78rem;
   font-weight: 650;
   color: var(--d-green-text);
-  cursor: pointer;
+  text-decoration: none;
 }
 
 .post-seemore:hover {
   text-decoration: underline;
 }
 
-.photo-grid {
-  display: grid;
-  gap: 3px;
-  margin-top: 0.7rem;
-  border-radius: var(--d-r-md);
-  overflow: hidden;
-}
-
-.photo-grid.tiles-1 {
-  grid-template-columns: 1fr;
-}
-
-.photo-grid.tiles-2 {
-  grid-template-columns: 1fr 1fr;
-}
-
-.photo-grid.tiles-3 {
-  grid-template-columns: 1fr 1fr;
-}
-
-.photo-grid.tiles-3 .photo-tile:first-child {
-  grid-column: span 2;
-}
-
-.photo-grid.tiles-4 {
-  grid-template-columns: 1fr 1fr;
-}
-
-.photo-tile {
-  position: relative;
-  display: block;
-  padding: 0;
-  border: 0;
-  background: var(--d-soft);
-  aspect-ratio: 4 / 3;
-  overflow: hidden;
-  cursor: zoom-in;
-}
-
-.photo-grid.tiles-1 .photo-tile {
-  aspect-ratio: 16 / 10;
-}
-
-.photo-tile img,
-.photo-video {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: transform 0.3s var(--b-ease);
-}
-
-.photo-tile:hover img {
-  transform: scale(1.03);
-}
-
-.photo-play,
-.photo-more {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-}
-
-.photo-play {
-  inset: 0;
-  margin: auto;
-  width: 2.6rem;
-  height: 2.6rem;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-}
-
-.photo-more {
-  inset: 0;
-  background: rgba(0, 0, 0, 0.5);
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
 .post-actions {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
-  margin-top: 0.7rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--d-line);
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.1rem;
 }
 
-.action {
+/* Every control in the bar is the same soft pill, the vote pill included —
+   two classes deep so it outranks the vote component's own border. */
+.post-actions .pill,
+.post-actions .pill-vote {
+  height: 2rem;
+  border: 0;
+  border-radius: var(--d-r-pill);
+  background: var(--d-soft);
+}
+
+.post:hover .post-actions .pill,
+.post:hover .post-actions .pill-vote {
+  background: var(--d-canvas);
+}
+
+.pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.35rem 0.5rem;
-  border: 0;
-  border-radius: var(--d-r-sm);
-  background: none;
+  gap: 0.4rem;
+  padding: 0 0.8rem;
   font: inherit;
   font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--d-muted);
+  font-weight: 650;
+  color: var(--d-ink);
+  text-decoration: none;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.action:hover {
-  background: var(--d-soft);
-  color: var(--d-ink);
+.post .post-actions .pill:hover {
+  background: var(--d-line);
 }
 
-.action.active {
+.pill.active {
   color: var(--d-green-text);
+}
+
+.wall-toast {
+  position: fixed;
+  z-index: 70;
+  left: 50%;
+  bottom: 1.4rem;
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-radius: var(--d-r-pill);
+  background: var(--d-ink);
+  box-shadow: var(--d-shadow-lift);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--d-canvas);
+  transform: translateX(-50%);
 }
 
 /* --- Rail ----------------------------------------------------------------- */
@@ -2109,72 +1816,6 @@ a.board-name:hover {
 .rail-rules b {
   color: var(--d-ink);
   font-weight: 650;
-}
-
-/* --- Lightbox ------------------------------------------------------------- */
-
-.lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2.5rem;
-  background: rgba(0, 0, 0, 0.88);
-}
-
-.lightbox-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: var(--d-r-md);
-}
-
-.lightbox-close,
-.lightbox-nav {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.4rem;
-  height: 2.4rem;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.lightbox-close:hover,
-.lightbox-nav:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.lightbox-close {
-  top: 1.1rem;
-  right: 1.1rem;
-}
-
-.lightbox-nav.prev {
-  left: 1.1rem;
-}
-
-.lightbox-nav.next {
-  right: 1.1rem;
-}
-
-.lightbox-counter {
-  position: absolute;
-  bottom: 1.2rem;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.3rem 0.75rem;
-  border-radius: var(--d-r-pill);
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  font-size: 0.78rem;
 }
 
 /* --- Composer modal ------------------------------------------------------- */
@@ -2545,7 +2186,8 @@ a.board-name:hover {
     gap: 0.5rem;
   }
 
-  .action span {
+  /* Share and Save keep their icons; the words go so the bar fits one line. */
+  .pill-label {
     display: none;
   }
 }
@@ -2554,14 +2196,6 @@ a.board-name:hover {
   .rise,
   .composer-modal {
     animation: none;
-  }
-
-  .post:hover {
-    transform: none;
-  }
-
-  .photo-tile:hover img {
-    transform: none;
   }
 }
 </style>

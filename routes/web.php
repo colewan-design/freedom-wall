@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 use App\Http\Controllers\Admin\JobModerationController;
 use App\Http\Controllers\Admin\SubmissionModerationController;
 use App\Http\Controllers\Admin\ThreadModerationController;
+use App\Http\Controllers\Admin\WallCommentModerationController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\EmailVerificationNotificationController;
 use App\Http\Controllers\Auth\EmailVerificationPromptController;
@@ -25,6 +26,7 @@ use App\Http\Controllers\PublicMediaController;
 use App\Http\Controllers\SavedPostController;
 use App\Http\Controllers\SubmissionController;
 use App\Http\Controllers\ThreadController;
+use App\Http\Controllers\WallPostController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/wall');
@@ -46,6 +48,24 @@ Route::post('/chat/nickname', [ChatController::class, 'updateNickname'])
     ->middleware('throttle:chat-nickname')
     ->name('chat.nickname.update');
 Route::get('/wall', [SubmissionController::class, 'wall'])->name('wall');
+
+// A wall post on its own page, with its comments. Public and anonymous like
+// the wall itself; comments go live as written and are moderated by report.
+Route::get('/wall/{submission}', [WallPostController::class, 'show'])
+    ->whereNumber('submission')
+    ->name('wall.show');
+Route::post('/wall/{submission}/comments', [WallPostController::class, 'storeComment'])
+    ->whereNumber('submission')
+    ->middleware('throttle:wall-comment')
+    ->name('wall.comments.store');
+Route::post('/wall-comments/{comment}/vote', [WallPostController::class, 'voteComment'])
+    ->whereNumber('comment')
+    ->middleware('throttle:wall-comment-vote')
+    ->name('wall.comments.vote');
+Route::post('/wall-comments/{comment}/report', [WallPostController::class, 'reportComment'])
+    ->whereNumber('comment')
+    ->middleware('throttle:wall-comment-report')
+    ->name('wall.comments.report');
 
 // Community forum. Public and anonymous like the wall and the chat room, so
 // these sit outside the student auth group on purpose.
@@ -194,5 +214,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('threads/{thread}/restore', [ThreadModerationController::class, 'restoreThread'])->name('threads.restore');
         Route::post('thread-replies/{reply}/hide', [ThreadModerationController::class, 'hideReply'])->name('threads.replies.hide');
         Route::post('thread-replies/{reply}/restore', [ThreadModerationController::class, 'restoreReply'])->name('threads.replies.restore');
+
+        Route::get('wall-comment-reports', [WallCommentModerationController::class, 'reports'])->name('wall.comments.reports');
+        Route::post('wall-comments/{comment}/hide', [WallCommentModerationController::class, 'hide'])->name('wall.comments.hide');
+        Route::post('wall-comments/{comment}/restore', [WallCommentModerationController::class, 'restore'])->name('wall.comments.restore');
     });
 });

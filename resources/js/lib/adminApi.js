@@ -46,6 +46,13 @@ export const adminApi = {
 
   dismissThreadReport: (id) => request(`/admin/thread-reports/${id}/resolve`, { method: 'POST' }),
 
+  getWallCommentReports: (limit = 10) => request(`/admin/wall-comment-reports?limit=${limit}`),
+
+  hideWallComment: (id) => request(`/admin/wall-comments/${id}/hide`, { method: 'POST' }),
+
+  // Lets the comment stand: releases a held one, keeps a reported one up.
+  restoreWallComment: (id) => request(`/admin/wall-comments/${id}/restore`, { method: 'POST' }),
+
   getJobListings: (status = 'pending', page = 1, limit = 15) =>
     request(`/admin/jobs/listings?status=${status}&page=${page}&limit=${limit}`),
 
