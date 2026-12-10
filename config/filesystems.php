@@ -47,6 +47,17 @@ return [
             'report' => false,
         ],
 
+        // Android APKs published with `php artisan app:publish-release`. Kept
+        // out of public/ (they are served by AppDownloadController, which
+        // counts downloads) and out of git (storage/app/.gitignore), so a
+        // deploy's `git pull` never touches them.
+        'releases' => [
+            'driver' => 'local',
+            'root' => storage_path('app/releases'),
+            'throw' => false,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),

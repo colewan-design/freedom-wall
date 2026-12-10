@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AppReleaseController as AdminAppReleaseController;
 use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 use App\Http\Controllers\Admin\JobModerationController;
 use App\Http\Controllers\Admin\SubmissionModerationController;
@@ -7,6 +8,7 @@ use App\Http\Controllers\Admin\ThreadModerationController;
 use App\Http\Controllers\Admin\WallCommentModerationController;
 use App\Http\Controllers\Admin\WallPostModerationController;
 use App\Http\Controllers\AppChallengeController;
+use App\Http\Controllers\AppDownloadController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\EmailVerificationNotificationController;
 use App\Http\Controllers\Auth\EmailVerificationPromptController;
@@ -40,6 +42,14 @@ Route::post('/submissions/{submission}/vote', [SubmissionController::class, 'vot
     ->name('submissions.vote');
 // The Android app's one-time Turnstile check-in, opened in a WebView.
 Route::get('/app/challenge', AppChallengeController::class)->name('app.challenge');
+// The Android APKs (php artisan app:publish-release). /app is the download
+// page; the bare download URL is the newest stable build; the versioned one is
+// what the in-app updater fetches.
+Route::get('/app', [AppDownloadController::class, 'page'])->name('app');
+Route::get('/app/download', [AppDownloadController::class, 'latest'])->name('app.download');
+Route::get('/app/download/{versionCode}', [AppDownloadController::class, 'show'])
+    ->whereNumber('versionCode')
+    ->name('app.download.version');
 Route::get('/media/{path}', [PublicMediaController::class, 'show'])
     ->where('path', '.*')
     ->name('media.show');
@@ -197,6 +207,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('submissions', [SubmissionModerationController::class, 'index'])->name('submissions.index');
         Route::get('stats', [SubmissionModerationController::class, 'stats'])->name('stats');
         Route::get('visits', [SubmissionModerationController::class, 'visits'])->name('visits');
+        Route::get('app-releases', [AdminAppReleaseController::class, 'stats'])->name('app.releases');
         Route::post('submissions/approve-all', [SubmissionModerationController::class, 'approveAll'])->name('submissions.approveAll');
         Route::post('submissions/{submission}/approve', [SubmissionModerationController::class, 'approve'])->name('submissions.approve');
         Route::post('submissions/{submission}/reject', [SubmissionModerationController::class, 'reject'])->name('submissions.reject');

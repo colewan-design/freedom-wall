@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AppReleaseController;
 use App\Http\Controllers\Api\V1\ChatController;
 use App\Http\Controllers\Api\V1\ConfigController;
 use App\Http\Controllers\Api\V1\DeviceController;
@@ -23,6 +24,10 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::get('config', ConfigController::class)->name('config');
+
+    // The self-updater's manifest. Open, so even a copy that can't check in
+    // can find the build that fixes it.
+    Route::get('app/latest', [AppReleaseController::class, 'latest'])->name('app.latest');
 
     Route::post('devices', [DeviceController::class, 'store'])
         ->middleware('throttle:device-register')

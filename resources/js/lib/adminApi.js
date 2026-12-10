@@ -25,6 +25,8 @@ export const adminApi = {
 
   getVisits: () => request('/admin/visits'),
 
+  getAppReleases: () => request('/admin/app-releases'),
+
   approve: (id, content) =>
     request(`/admin/submissions/${id}/approve`, { method: 'POST', body: { content } }),
 

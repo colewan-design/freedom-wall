@@ -17,6 +17,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Release signing certificate
+    |--------------------------------------------------------------------------
+    |
+    | SHA-256 of the certificate every release APK is signed with, as keytool
+    | and apksigner print it. /app publishes it so a first install can be
+    | checked; Android itself refuses updates signed with anything else. It is
+    | the app's identity for good: it only changes if the keystore is lost.
+    |
+    */
+
+    'signing_certificate_sha256' => env(
+        'MOBILE_SIGNING_CERT_SHA256',
+        '8C:40:86:D2:F8:07:1B:E4:D9:E8:12:30:AE:06:CC:D7:BF:9A:17:A2:0B:5B:62:F5:E9:15:7D:D1:A8:41:F8:67',
+    ),
+
+    /*
+    |--------------------------------------------------------------------------
     | Notice
     |--------------------------------------------------------------------------
     |

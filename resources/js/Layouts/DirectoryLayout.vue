@@ -51,6 +51,7 @@ const FOOTER_COLUMNS = [
       { href: '/wall', label: 'News Feed' },
       { href: '/threads', label: 'Threads' },
       { href: '/chat', label: 'Chat room' },
+      { href: '/app', label: 'Android app' },
     ],
   },
   {

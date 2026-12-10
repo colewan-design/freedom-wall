@@ -493,6 +493,22 @@ async function loadVisits() {
   }
 }
 
+// Android app downloads, per published build. Null hides the panel, as with
+// visits: a failed request shouldn't leave an empty box on the queue.
+const appReleases = ref(null);
+
+async function loadAppReleases() {
+  try {
+    appReleases.value = await adminApi.getAppReleases();
+  } catch {
+    appReleases.value = null;
+  }
+}
+
+function megabytes(bytes) {
+  return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
 const visitPeak = computed(() => Math.max(1, ...(visits.value?.days ?? []).map((day) => day.visitors)));
 
 function shortDay(value) {
@@ -508,6 +524,7 @@ onMounted(() => {
   loadCommentReports();
   loadPostReports();
   loadVisits();
+  loadAppReleases();
 });
 </script>
 
@@ -588,6 +605,53 @@ onMounted(() => {
             </li>
           </ul>
         </div>
+      </div>
+    </section>
+
+    <section v-if="appReleases" class="panel">
+      <div class="panel-head">
+        <h2>Android app</h2>
+        <span class="hint visits-note">
+          Downloads are installs from <a href="/app" target="_blank" rel="noopener">/app</a> · updates come from
+          the in-app updater · resumed downloads and bots left out
+        </span>
+      </div>
+
+      <dl class="visit-numbers app-numbers">
+        <div><dt>Downloads</dt><dd>{{ appReleases.downloads.toLocaleString() }}</dd></div>
+        <div><dt>In-app updates</dt><dd>{{ appReleases.updates.toLocaleString() }}</dd></div>
+        <div><dt>Builds</dt><dd>{{ appReleases.releases.length.toLocaleString() }}</dd></div>
+      </dl>
+
+      <p v-if="!appReleases.releases.length" class="hint">
+        No build published yet. Publish one on the server with <code>php artisan app:publish-release</code>.
+      </p>
+      <div v-else class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Version</th>
+              <th>Channel</th>
+              <th>Published</th>
+              <th>Size</th>
+              <th class="cell-number">Downloads</th>
+              <th class="cell-number">Updates</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="release in appReleases.releases" :key="release.versionCode">
+              <td>
+                <b>{{ release.versionName }}</b>
+                <span class="cell-muted"> · code {{ release.versionCode }}</span>
+              </td>
+              <td class="cell-muted">{{ release.channel }}</td>
+              <td class="cell-muted">{{ formatDateTime(release.publishedAt) }}</td>
+              <td class="cell-muted">{{ megabytes(release.sizeBytes) }}</td>
+              <td class="cell-number">{{ release.downloads.toLocaleString() }}</td>
+              <td class="cell-number">{{ release.updates.toLocaleString() }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -1109,6 +1173,16 @@ h1 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.75rem;
   margin: 0 0 1.25rem;
+}
+
+/* Three figures, not five; the 760px rule below still drops it to two. */
+.app-numbers {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cell-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .visit-numbers div {

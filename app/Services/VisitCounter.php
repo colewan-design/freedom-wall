@@ -63,6 +63,14 @@ class VisitCounter
      */
     private const BOT_PATTERN = '/bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|telegram|discord|skype|curl|wget|python|httpclient|okhttp|go-http|java\/|headless|lighthouse|pingdom|uptime|monitor|scrapy|axios|node-fetch/i';
 
+    /** No user agent, or one that names a crawler, an unfurler or a script. */
+    public static function isAutomated(?string $agent): bool
+    {
+        $agent = (string) $agent;
+
+        return $agent === '' || preg_match(self::BOT_PATTERN, $agent) === 1;
+    }
+
     /** The section this request belongs to, or null when it is not a page view. */
     public function sectionFor(Request $request): ?string
     {
@@ -80,9 +88,7 @@ class VisitCounter
             return null;
         }
 
-        $agent = (string) $request->userAgent();
-
-        if ($agent === '' || preg_match(self::BOT_PATTERN, $agent)) {
+        if (self::isAutomated($request->userAgent())) {
             return null;
         }
 
