@@ -467,13 +467,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
           <WallVote
             stacked
+            class="spotlight-vote"
             :up="voteTally(featuredPost).up"
             :down="voteTally(featuredPost).down"
             :yours="voteFor(featuredPost).yours"
             @vote="(value) => castVote(featuredPost, value)"
           />
 
-          <Link :href="route('wall.show', featuredPost.id)" class="btn btn-green btn-sm" @click="markOpenedFromFeed">
+          <Link
+            :href="route('wall.show', featuredPost.id)"
+            class="btn btn-green btn-sm spotlight-read"
+            @click="markOpenedFromFeed"
+          >
             Read post <span aria-hidden="true">&rarr;</span>
           </Link>
         </div>
@@ -2161,12 +2166,60 @@ a.board-name:hover {
     font-size: 1.7rem;
   }
 
+  /* On a phone the tile and the vote box beside the text left the post a
+     narrow column, and a long one ran for screens. The tile moves up into a
+     header beside the tag and the time, the post gets the card's full width,
+     and the vote and Read post share a footer row. display: contents lets the
+     text's own lines take grid cells of their own. */
   .spotlight-body {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas:
+      'tile meta meta'
+      'tile sub  sub'
+      'body body body'
+      'vote vote read';
+    align-items: center;
+    column-gap: 0.7rem;
+    row-gap: 0;
+  }
+
+  .spotlight-body > .tile {
+    grid-area: tile;
   }
 
   .spotlight-text {
-    flex-basis: 60%;
+    display: contents;
+  }
+
+  .spotlight-text .meta-line {
+    grid-area: meta;
+    align-self: end;
+  }
+
+  .spotlight-sub {
+    grid-area: sub;
+    align-self: start;
+  }
+
+  .spotlight-text h2 {
+    grid-area: body;
+    margin: 0.8rem 0 0.9rem;
+  }
+
+  /* Back to the plain row pill, the shape it has in a post's action bar. */
+  .spotlight-body .spotlight-vote.stacked {
+    grid-area: vote;
+    justify-self: start;
+    flex-direction: row;
+    gap: 0.15rem;
+    min-width: 0;
+    padding: 0.15rem 0.3rem;
+    border-radius: var(--d-r-pill);
+  }
+
+  .spotlight-read {
+    grid-area: read;
   }
 
   .board-head {
