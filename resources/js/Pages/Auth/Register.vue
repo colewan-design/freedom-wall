@@ -121,6 +121,11 @@ function onSubmit() {
           </svg>
           Google
         </a>
+
+        <p class="terms-line">
+          By creating an account you agree to the <Link href="/terms">terms of use</Link> and confirm you're 18 or
+          older. What we keep is in the <Link href="/privacy">privacy notice</Link>.
+        </p>
       </div>
     </main>
   </div>
@@ -256,6 +261,20 @@ input:focus {
 .submit-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.terms-line {
+  margin: 1rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  text-align: center;
+  color: #9497a6;
+}
+
+.terms-line :deep(a) {
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
 }
 
 .error {

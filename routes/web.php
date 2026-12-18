@@ -121,6 +121,14 @@ Route::inertia('/tools', 'Tools/Index')->name('tools');
 Route::redirect('/apps', '/tools');
 Route::inertia('/support', 'Support/Index')->name('support');
 
+// The privacy notice (RA 10173) and terms of use. The terms show the same rules
+// and helplines as the wall and the app, straight from config.
+Route::inertia('/privacy', 'Legal/Privacy')->name('privacy');
+Route::inertia('/terms', 'Legal/Terms', [
+    'rules' => config('mobile.rules'),
+    'helplines' => config('moderation.support.lines', []),
+])->name('terms');
+
 Route::middleware('guest')->group(function () {
     Route::get('register', [RegisteredUserController::class, 'create'])->name('register');
     Route::post('register', [RegisteredUserController::class, 'store'])

@@ -877,6 +877,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           <button type="submit" class="composer-modal-submit" :disabled="composerForm.processing || !composerReady">
             {{ composerForm.processing ? 'Posting…' : 'Post anonymously' }}
           </button>
+          <p class="composer-terms">
+            By posting you agree to the <Link href="/terms">terms of use</Link> and confirm you're 18 or older.
+          </p>
         </form>
       </div>
     </div>
@@ -2137,6 +2140,19 @@ a.board-name:hover {
 .composer-modal-submit:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.composer-terms {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--d-muted);
+}
+
+.composer-terms :deep(a) {
+  font-weight: 650;
+  color: var(--d-green-text);
 }
 
 /* --- Motion --------------------------------------------------------------- */

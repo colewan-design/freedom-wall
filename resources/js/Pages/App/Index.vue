@@ -189,6 +189,7 @@ const STEPS = [
           <li>Posting is anonymous in the app too; every post is still read before it goes up.</li>
           <li>The app checks for updates on its own and asks before installing one.</li>
           <li>To remove it, uninstall it like any other app.</li>
+          <li>What the app keeps about you is in the <Link href="/privacy#app">privacy notice</Link>.</li>
         </ul>
       </section>
     </template>
@@ -516,6 +517,11 @@ const STEPS = [
 
 .rail-list li + li {
   margin-top: 0.35rem;
+}
+
+.rail-list :deep(a) {
+  font-weight: 650;
+  color: var(--d-green-text);
 }
 
 /* --- Responsive ----------------------------------------------------------- */

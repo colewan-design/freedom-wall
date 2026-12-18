@@ -252,7 +252,12 @@ const formatCount = (value) => Number(value).toLocaleString('en-PH');
       </div>
 
       <div class="dir-foot-bar">
-        <span>&copy; {{ year }} BSU Freedom Wall. Student-run.</span>
+        <span>&copy; {{ year }} BSU Freedom Wall. Independent and student-run, not affiliated with BSU.</span>
+        <span class="dir-foot-legal">
+          <Link href="/privacy">Privacy</Link>
+          <span aria-hidden="true">&middot;</span>
+          <Link href="/terms">Terms</Link>
+        </span>
         <span v-if="visitors" class="dir-foot-visitors" title="Unique visitors, each counted once a day">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
@@ -644,6 +649,22 @@ const formatCount = (value) => Number(value).toLocaleString('en-PH');
 }
 
 .dir-foot-col :deep(a:hover) {
+  color: var(--d-green-text);
+}
+
+.dir-foot-legal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.dir-foot-legal :deep(a) {
+  color: var(--d-footer-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.dir-foot-legal :deep(a:hover) {
   color: var(--d-green-text);
 }
 
