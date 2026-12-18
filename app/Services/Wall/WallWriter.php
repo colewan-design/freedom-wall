@@ -14,6 +14,7 @@ use App\Services\ContentFilterService;
 use App\Services\ContentRisk;
 use App\Services\ContentRiskService;
 use App\Services\IpHasher;
+use App\Services\Media\MetadataScrubber;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -33,6 +34,7 @@ class WallWriter
         private readonly ContentFilterService $contentFilter,
         private readonly ContentRiskService $contentRisk,
         private readonly IpHasher $ipHasher,
+        private readonly MetadataScrubber $scrubber,
     ) {}
 
     public function assertPostAllowed(string $content): void
@@ -62,6 +64,8 @@ class WallWriter
         foreach ($files as $file) {
             $filename = Str::uuid().'.'.MediaAttachment::extensionFor($file);
             $path = $file->storeAs('uploads', $filename, 'public');
+            // Before anyone can fetch it: a photo's GPS position would give the poster away.
+            $this->scrubber->scrub(Storage::disk('public')->path($path));
             $mediaUrls[] = Storage::disk('public')->url($path);
         }
 

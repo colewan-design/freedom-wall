@@ -50,9 +50,9 @@ import LegalPage from '../../Components/LegalPage.vue';
         your phone holds.
       </p>
       <p class="legal-note">
-        Photos sent from the app have their location and camera details removed before upload. Photos sent from the
-        website are stored as uploaded, which can include the location where they were taken. Turn off location
-        tagging in your camera, or post photos from the app.
+        Photos and videos lose their location, camera and editing details before anyone can see them: the app removes
+        them before upload, and the server removes them from anything sent from the website. Only the picture or
+        video itself, and which way up it goes, is kept.
       </p>
 
       <h3>Comments, votes, threads, chat, reports and mutes</h3>

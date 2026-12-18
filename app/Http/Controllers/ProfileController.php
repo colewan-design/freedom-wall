@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\Media\MetadataScrubber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -46,6 +47,7 @@ class ProfileController extends Controller
 
             $filename = Str::uuid().'.'.$request->file('avatar')->getClientOriginalExtension();
             $user->avatar_path = $request->file('avatar')->storeAs('avatars', $filename, 'public');
+            app(MetadataScrubber::class)->scrub(Storage::disk('public')->path($user->avatar_path));
         }
 
         $user->save();

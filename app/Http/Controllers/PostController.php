@@ -8,6 +8,7 @@ use App\Models\Post;
 use App\Models\PostReaction;
 use App\Rules\MediaAttachment;
 use App\Services\ContentFilterService;
+use App\Services\Media\MetadataScrubber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -18,7 +19,7 @@ class PostController extends Controller
 {
     private const REACTION_TYPES = ['fire', 'love', 'sad', 'heart'];
 
-    public function store(StorePostRequest $request, ContentFilterService $contentFilter): RedirectResponse
+    public function store(StorePostRequest $request, ContentFilterService $contentFilter, MetadataScrubber $scrubber): RedirectResponse
     {
         $content = trim($request->string('content'));
 
@@ -31,7 +32,9 @@ class PostController extends Controller
         $mediaPaths = [];
         foreach ($request->file('images', []) as $file) {
             $filename = Str::uuid().'.'.MediaAttachment::extensionFor($file);
-            $mediaPaths[] = $file->storeAs('posts', $filename, 'public');
+            $path = $file->storeAs('posts', $filename, 'public');
+            $scrubber->scrub(Storage::disk('public')->path($path));
+            $mediaPaths[] = $path;
         }
 
         Post::create([
