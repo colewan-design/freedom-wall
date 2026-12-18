@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\AnnounceNewPosts;
 use App\Jobs\SendPostLivePushes;
 use App\Models\Submission;
 use App\Services\VisitCounter;
@@ -77,6 +78,7 @@ class SubmissionModerationController extends Controller
         if ($submission->receipt_hash !== null) {
             SendPostLivePushes::dispatchAfterResponse([$submission->id]);
         }
+        AnnounceNewPosts::dispatchAfterResponse();
 
         return response()->json(['status' => 'approved']);
     }
@@ -120,6 +122,10 @@ class SubmissionModerationController extends Controller
 
         if ($fromApp !== []) {
             SendPostLivePushes::dispatchAfterResponse($fromApp);
+        }
+        // One "N new posts" push for the whole batch, right now.
+        if ($approved > 0) {
+            AnnounceNewPosts::dispatchAfterResponse();
         }
 
         return response()->json(['status' => 'approved', 'approved' => $approved]);

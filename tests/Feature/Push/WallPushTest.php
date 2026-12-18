@@ -248,6 +248,45 @@ class WallPushTest extends TestCase
         $this->assertSame((string) $late->id, $messages[1]['data']['post_id']);
     }
 
+    public function test_approve_all_announces_the_batch_at_once_and_the_scheduler_leaves_it(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 08:00:00'));
+        $this->artisan('push:wall-digest');
+
+        $this->travelTo(Carbon::parse('2026-12-18 08:10:00'));
+        $this->submission('one #rant');
+        $this->submission('two #kilig');
+        $this->submission('three #rant');
+
+        $this->actingAs($this->admin())->postJson(route('admin.submissions.approveAll'))->assertOk();
+
+        $messages = $this->sentMessages();
+        $this->assertCount(1, $messages, 'one push for the batch, sent with the approval');
+        $this->assertSame('wall', $messages[0]['topic']);
+        $this->assertSame('3', $messages[0]['data']['count']);
+
+        $this->travelTo(Carbon::parse('2026-12-18 08:12:00'));
+        $this->artisan('push:wall-digest');
+        $this->assertCount(1, $this->sentMessages(), 'the scheduled run does not repeat it');
+    }
+
+    public function test_approving_one_post_announces_it_at_once(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 08:00:00'));
+        $this->artisan('push:wall-digest');
+
+        $this->travelTo(Carbon::parse('2026-12-18 08:10:00'));
+        $post = $this->submission('Who else heard the fire drill? #rant');
+
+        $this->actingAs($this->admin())->postJson(route('admin.submissions.approve', $post))->assertOk();
+
+        $messages = $this->sentMessages();
+        $this->assertCount(1, $messages);
+        $this->assertSame('wall', $messages[0]['topic']);
+        $this->assertSame('1', $messages[0]['data']['count']);
+        $this->assertSame((string) $post->id, $messages[0]['data']['post_id']);
+    }
+
     public function test_posts_approved_in_the_last_minute_wait_for_the_next_run(): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 08:00:00'));

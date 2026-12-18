@@ -5,7 +5,10 @@ namespace App\Services\Push;
 use App\Models\AppRelease;
 use App\Models\Submission;
 use App\Models\WallPushDigest;
+use Carbon\CarbonInterface;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -39,6 +42,8 @@ class WallPush
     private const MAX_DIGEST_IDS = 50;
 
     private const EXCERPT_LENGTH = 120;
+
+    private const DIGEST_LOCK = 'push:wall-digest';
 
     public function __construct(private readonly FcmClient $fcm) {}
 
@@ -101,23 +106,36 @@ class WallPush
 
     /**
      * One "new posts on the wall" message for everything approved since the
-     * last one. The scheduler runs it every minute, so a post is announced a
-     * minute or two after approval. Posts younger than
-     * `mobile.push.wall_settle_seconds` wait for the next run, so an
-     * approve-all still committing isn't half announced.
+     * last one. An approval sends it straight away (AnnounceNewPosts, with
+     * $settle off: its own approval has committed by then). The scheduler
+     * also runs it every minute as the fallback, leaving posts younger than
+     * `mobile.push.wall_settle_seconds` for the next run, so an approve-all
+     * still committing isn't half announced.
      *
      * The first run after this ships only records where to start, so the
      * wall's history isn't announced.
      *
      * @return string what happened, for the scheduler's log
      */
-    public function sendWallDigest(): string
+    public function sendWallDigest(bool $settle = true): string
     {
         if (! $this->enabled()) {
             return 'Push is not configured.';
         }
 
-        $cutoff = now()->subSeconds((int) config('mobile.push.wall_settle_seconds', 60));
+        // An approval and the scheduler can get here together. One at a time,
+        // or both would announce the same posts.
+        try {
+            return Cache::lock(self::DIGEST_LOCK, 60)->block(20, fn () => $this->digestUntil(
+                $settle ? now()->subSeconds((int) config('mobile.push.wall_settle_seconds', 60)) : now()
+            ));
+        } catch (LockTimeoutException) {
+            return 'Busy; the next run picks these up.';
+        }
+    }
+
+    private function digestUntil(CarbonInterface $cutoff): string
+    {
         $last = WallPushDigest::query()->latest('id')->first();
 
         if ($last === null) {

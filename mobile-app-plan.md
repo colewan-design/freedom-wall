@@ -238,10 +238,12 @@ notice.
     "Tell me when it's live" is on; the server sends to the `receipt_hash` it
     already stores, after the approve response (`SendPostLivePushes`).
   - `wall`: "new posts on the wall", on by default with a switch in More.
-    `push:wall-digest` runs every minute from the scheduler and sends one
-    push for whatever was approved since the last (`wall_push_digests`
-    remembers where the last one ended). No 15-minute throttle and no quiet
-    hours, both by the owner's choice. Wall and release pushes go at high
+    Approve and approve-all send one push for whatever was approved since
+    the last, straight after the response (`AnnounceNewPosts`);
+    `push:wall-digest` runs every minute from the scheduler as the fallback
+    (`wall_push_digests` remembers where the last one ended, and a cache
+    lock keeps the two from announcing the same posts). No 15-minute
+    throttle and no quiet hours, both by the owner's choice. Wall and release pushes go at high
     priority, or idle phones get them up to an hour late.
   - `updates-stable` / `updates-beta`: sent by `app:publish-release` and
     `push:release`.
