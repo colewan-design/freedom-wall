@@ -106,6 +106,10 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('wall-comment-report', fn (Request $request) => $this->perIp($request, 10, 6, 60));
 
+        // Six digits are a million guesses: a handful per phone (and a few
+        // more per network) in ten minutes keeps that out of reach.
+        RateLimiter::for('moderator-pair', fn (Request $request) => $this->perIp($request, 10, 5, 20));
+
         RateLimiter::for('mute', function (Request $request) {
             return Limit::perMinute(20)->by($request->ip().'|'.ClientKey::for($request));
         });

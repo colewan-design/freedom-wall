@@ -27,6 +27,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'student' => \App\Http\Middleware\EnsureUserIsStudent::class,
             'device' => \App\Http\Middleware\AuthenticateDevice::class,
             'idempotent' => \App\Http\Middleware\IdempotentRequests::class,
+            'moderator' => \App\Http\Middleware\EnsureModeratorDevice::class,
+            'api-data' => \App\Http\Middleware\WrapApiData::class,
         ]);
 
         // The rate limiters count app requests per phone, so the phone has to

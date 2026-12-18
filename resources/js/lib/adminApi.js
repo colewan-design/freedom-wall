@@ -48,6 +48,12 @@ export const adminApi = {
 
   dismissThreadReport: (id) => request(`/admin/thread-reports/${id}/resolve`, { method: 'POST' }),
 
+  getModeratorPhones: () => request('/admin/moderator-phones'),
+
+  createModeratorCode: () => request('/admin/moderator-phones/code', { method: 'POST' }),
+
+  removeModeratorPhone: (id) => request(`/admin/moderator-phones/${id}`, { method: 'DELETE' }),
+
   getChatReports: (limit = 10) => request(`/admin/chat-reports?limit=${limit}`),
 
   hideChatMessage: (id) => request(`/admin/chat-messages/${id}/hide`, { method: 'POST' }),

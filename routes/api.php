@@ -1,10 +1,16 @@
 <?php
 
+use App\Http\Controllers\Admin\ChatModerationController;
+use App\Http\Controllers\Admin\SubmissionModerationController;
+use App\Http\Controllers\Admin\ThreadModerationController;
+use App\Http\Controllers\Admin\WallCommentModerationController;
+use App\Http\Controllers\Admin\WallPostModerationController;
 use App\Http\Controllers\Api\V1\AppReleaseController;
 use App\Http\Controllers\Api\V1\ChatController;
 use App\Http\Controllers\Api\V1\ConfigController;
 use App\Http\Controllers\Api\V1\DeviceController;
 use App\Http\Controllers\Api\V1\JobController;
+use App\Http\Controllers\Api\V1\ModeratorController;
 use App\Http\Controllers\Api\V1\SubmissionController;
 use App\Http\Controllers\Api\V1\ThreadController;
 use App\Http\Controllers\Api\V1\WallCommentController;
@@ -113,6 +119,41 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             ->whereNumber('reply')
             ->middleware('throttle:mute')
             ->name('thread-replies.mute');
+
+        // Moderator mode: a phone paired with a code from the dashboard.
+        Route::get('moderator', [ModeratorController::class, 'me'])->name('moderator.me');
+        Route::post('moderator/pair', [ModeratorController::class, 'pair'])
+            ->middleware('throttle:moderator-pair')
+            ->name('moderator.pair');
+        Route::middleware('moderator')->prefix('moderator')->name('moderator.')->group(function () {
+            Route::post('unpair', [ModeratorController::class, 'unpair'])->name('unpair');
+            Route::put('push-token', [ModeratorController::class, 'pushToken'])->name('push-token');
+            Route::get('queue', [ModeratorController::class, 'queue'])->name('queue');
+
+            // The dashboard's own moderation actions, so the rules can't drift
+            // between the web and the app; api-data wraps them in `data`.
+            Route::middleware('api-data')->group(function () {
+                Route::post('submissions/{submission}/approve', [SubmissionModerationController::class, 'approve'])->whereNumber('submission')->name('submissions.approve');
+                Route::post('submissions/{submission}/reject', [SubmissionModerationController::class, 'reject'])->whereNumber('submission')->name('submissions.reject');
+
+                Route::get('reports/posts', [WallPostModerationController::class, 'reports'])->name('reports.posts');
+                Route::post('posts/{submission}/take-down', [WallPostModerationController::class, 'takeDown'])->whereNumber('submission')->name('posts.take-down');
+                Route::post('posts/{submission}/keep', [WallPostModerationController::class, 'keep'])->whereNumber('submission')->name('posts.keep');
+
+                Route::get('reports/comments', [WallCommentModerationController::class, 'reports'])->name('reports.comments');
+                Route::post('comments/{comment}/hide', [WallCommentModerationController::class, 'hide'])->whereNumber('comment')->name('comments.hide');
+                Route::post('comments/{comment}/restore', [WallCommentModerationController::class, 'restore'])->whereNumber('comment')->name('comments.restore');
+
+                Route::get('reports/threads', [ThreadModerationController::class, 'reports'])->name('reports.threads');
+                Route::post('threads/{thread}/hide', [ThreadModerationController::class, 'hideThread'])->whereNumber('thread')->name('threads.hide');
+                Route::post('thread-replies/{reply}/hide', [ThreadModerationController::class, 'hideReply'])->whereNumber('reply')->name('thread-replies.hide');
+                Route::post('thread-reports/{report}/resolve', [ThreadModerationController::class, 'resolve'])->whereNumber('report')->name('thread-reports.resolve');
+
+                Route::get('reports/chat', [ChatModerationController::class, 'reports'])->name('reports.chat');
+                Route::post('chat-messages/{message}/hide', [ChatModerationController::class, 'hide'])->whereNumber('message')->name('chat-messages.hide');
+                Route::post('chat-messages/{message}/restore', [ChatModerationController::class, 'restore'])->whereNumber('message')->name('chat-messages.restore');
+            });
+        });
 
         Route::get('jobs', [JobController::class, 'index'])->name('jobs.index');
         Route::get('jobs/{listing}', [JobController::class, 'show'])

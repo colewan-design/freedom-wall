@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
@@ -24,12 +25,31 @@ class MobileDevice extends Model
 
     protected $fillable = ['device_id', 'key_hash', 'app_version_code', 'chat_nickname', 'ip_hash', 'last_seen_at'];
 
-    protected $hidden = ['key_hash'];
+    protected $hidden = ['key_hash', 'push_token'];
 
     protected $casts = [
         'app_version_code' => 'integer',
         'last_seen_at' => 'datetime',
+        'moderator_paired_at' => 'datetime',
     ];
+
+    /** The admin this phone moderates for, once paired from the dashboard. */
+    public function moderator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'moderator_user_id');
+    }
+
+    /** Paired, and the person it was paired to is still an admin. */
+    public function isModerator(): bool
+    {
+        return $this->moderator_user_id !== null && $this->moderator?->role === 'admin';
+    }
+
+    /** Back to an ordinary phone: no moderation, no alerts, no stored push token. */
+    public function unpair(): void
+    {
+        $this->forceFill(['moderator_user_id' => null, 'moderator_paired_at' => null, 'push_token' => null])->save();
+    }
 
     /** The device that signed this request, or null on the website. */
     public static function current(Request $request): ?self

@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Sends data messages to Firebase Cloud Messaging topics (HTTP v1).
+ * Sends data messages through Firebase Cloud Messaging (HTTP v1).
  *
- * Only topics, never device tokens: phones subscribe themselves, so this
- * server holds no push token and nothing that leads from a phone to a post.
+ * Students are reached only through topics: their phones subscribe
+ * themselves, so the server holds no token that leads from a phone to a post.
+ * The one exception is paired moderator phones, whose tokens are kept so
+ * self-harm alerts reach moderators and nobody else (sendToToken).
  * Google's OAuth token is a JWT signed with openssl, so no SDK is needed.
  *
  * Every failure is logged and reported as false rather than thrown: a push is
@@ -19,6 +21,13 @@ use Illuminate\Support\Facades\Log;
  */
 class FcmClient
 {
+    public const SENT = 'sent';
+
+    /** Google no longer knows the token (app uninstalled, data cleared): stop sending to it. */
+    public const INVALID_TOKEN = 'invalid_token';
+
+    public const FAILED = 'failed';
+
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
     private const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
@@ -42,14 +51,36 @@ class FcmClient
      */
     public function sendToTopic(string $topic, array $data, array $options = [], bool $validateOnly = false): bool
     {
+        return $this->deliver(['topic' => $topic], $data, $options, $validateOnly) === self::SENT;
+    }
+
+    /**
+     * One phone, by its FCM registration token. Only for paired moderator phones.
+     *
+     * @param  array<string, scalar>  $data
+     * @param  array{priority?: string, ttl?: int, collapse_key?: string}  $options
+     * @return self::SENT|self::INVALID_TOKEN|self::FAILED
+     */
+    public function sendToToken(string $deviceToken, array $data, array $options = []): string
+    {
+        return $this->deliver(['token' => $deviceToken], $data, $options, false);
+    }
+
+    /**
+     * @param  array{topic?: string, token?: string}  $target
+     * @param  array<string, scalar>  $data
+     * @param  array{priority?: string, ttl?: int, collapse_key?: string}  $options
+     */
+    private function deliver(array $target, array $data, array $options, bool $validateOnly): string
+    {
         $credentials = $this->credentials();
         if ($credentials === null) {
-            return false;
+            return self::FAILED;
         }
 
         $token = $this->accessToken($credentials);
         if ($token === null) {
-            return false;
+            return self::FAILED;
         }
 
         $android = array_filter([
@@ -58,11 +89,12 @@ class FcmClient
             'collapse_key' => $options['collapse_key'] ?? null,
         ], fn ($value) => $value !== null);
 
-        $message = [
-            'topic' => $topic,
+        $message = $target + [
             'data' => array_map(fn ($value) => (string) $value, $data),
             'android' => $android,
         ];
+        // Never log a device token; a topic name is fine.
+        $where = isset($target['topic']) ? ['topic' => $target['topic']] : ['target' => 'device'];
 
         try {
             $response = Http::withToken($token)
@@ -72,9 +104,9 @@ class FcmClient
                     array_filter(['message' => $message, 'validate_only' => $validateOnly ?: null]),
                 );
         } catch (ConnectionException $e) {
-            Log::warning('FCM unreachable', ['topic' => $topic, 'error' => $e->getMessage()]);
+            Log::warning('FCM unreachable', $where + ['error' => $e->getMessage()]);
 
-            return false;
+            return self::FAILED;
         }
 
         if ($response->status() === 401) {
@@ -82,17 +114,21 @@ class FcmClient
             Cache::forget(self::TOKEN_CACHE_KEY);
         }
 
-        if (! $response->successful()) {
-            Log::warning('FCM refused a message', [
-                'topic' => $topic,
-                'status' => $response->status(),
-                'error' => $response->json('error.message') ?? $response->body(),
-            ]);
-
-            return false;
+        if ($response->successful()) {
+            return self::SENT;
         }
 
-        return true;
+        $errorCode = collect((array) $response->json('error.details', []))->pluck('errorCode')->filter()->first();
+        if (isset($target['token']) && ($response->status() === 404 || $errorCode === 'UNREGISTERED')) {
+            return self::INVALID_TOKEN;
+        }
+
+        Log::warning('FCM refused a message', $where + [
+            'status' => $response->status(),
+            'error' => $response->json('error.message') ?? $response->body(),
+        ]);
+
+        return self::FAILED;
     }
 
     /** @param  array{project_id: string, client_email: string, private_key: string}  $credentials */

@@ -544,6 +544,41 @@ async function loadAppReleases() {
   }
 }
 
+// Moderator phones: paired with a short-lived code, they moderate from the
+// app and get the urgent self-harm and high-risk alerts.
+const moderatorPhones = ref([]);
+const pairingCode = ref(null);
+const makingCode = ref(false);
+
+async function loadModeratorPhones() {
+  try {
+    moderatorPhones.value = (await adminApi.getModeratorPhones()).items;
+  } catch (err) {
+    showBanner(err.message, 'error');
+  }
+}
+
+async function createPairingCode() {
+  makingCode.value = true;
+  try {
+    pairingCode.value = await adminApi.createModeratorCode();
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    makingCode.value = false;
+  }
+}
+
+async function removeModeratorPhone(phone) {
+  try {
+    await adminApi.removeModeratorPhone(phone.id);
+    showBanner('That phone no longer moderates or gets alerts.', 'info');
+    await loadModeratorPhones();
+  } catch (err) {
+    showBanner(err.message, 'error');
+  }
+}
+
 function megabytes(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MB`;
 }
@@ -565,6 +600,7 @@ onMounted(() => {
   loadPostReports();
   loadVisits();
   loadAppReleases();
+  loadModeratorPhones();
 });
 </script>
 
@@ -689,6 +725,48 @@ onMounted(() => {
               <td class="cell-muted">{{ megabytes(release.sizeBytes) }}</td>
               <td class="cell-number">{{ release.downloads.toLocaleString() }}</td>
               <td class="cell-number">{{ release.updates.toLocaleString() }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Moderator phones</h2>
+        <span class="hint visits-note">
+          Paired phones moderate from the app and get an alert, at any hour, when a post is flagged for
+          self-harm or scores high risk.
+        </span>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-approve btn-sm" :disabled="makingCode" @click="createPairingCode">Add a phone</button>
+      </div>
+      <p v-if="pairingCode" class="hint pairing-code">
+        In the app, open the menu, then <b>Moderators › Pair this phone</b>, and type
+        <b class="code">{{ pairingCode.code }}</b>. It works once, for {{ pairingCode.minutes }} minutes.
+      </p>
+
+      <p v-if="!moderatorPhones.length" class="hint">No phone is paired yet.</p>
+      <div v-else class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Moderator</th>
+              <th>Paired</th>
+              <th>Last seen</th>
+              <th>Alerts</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="phone in moderatorPhones" :key="phone.id">
+              <td><b>{{ phone.moderator }}</b></td>
+              <td class="cell-muted">{{ formatDateTime(phone.paired_at) }}</td>
+              <td class="cell-muted">{{ phone.last_seen_at ? formatDateTime(phone.last_seen_at) : '—' }}</td>
+              <td class="cell-muted">{{ phone.gets_alerts ? 'On' : 'Waiting for the app' }}</td>
+              <td><button class="btn btn-reject btn-sm" @click="removeModeratorPhone(phone)">Remove</button></td>
             </tr>
           </tbody>
         </table>
@@ -1381,6 +1459,12 @@ h1 {
 .stat-label {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.pairing-code .code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.25rem;
+  letter-spacing: 0.18em;
 }
 
 .panel {

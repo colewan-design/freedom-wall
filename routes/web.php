@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AppReleaseController as AdminAppReleaseController
 use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 use App\Http\Controllers\Admin\ChatModerationController;
 use App\Http\Controllers\Admin\JobModerationController;
+use App\Http\Controllers\Admin\ModeratorPhoneController;
 use App\Http\Controllers\Admin\SubmissionModerationController;
 use App\Http\Controllers\Admin\ThreadModerationController;
 use App\Http\Controllers\Admin\WallCommentModerationController;
@@ -238,6 +239,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('threads/{thread}/restore', [ThreadModerationController::class, 'restoreThread'])->name('threads.restore');
         Route::post('thread-replies/{reply}/hide', [ThreadModerationController::class, 'hideReply'])->name('threads.replies.hide');
         Route::post('thread-replies/{reply}/restore', [ThreadModerationController::class, 'restoreReply'])->name('threads.replies.restore');
+
+        Route::get('moderator-phones', [ModeratorPhoneController::class, 'index'])->name('moderator-phones.index');
+        Route::post('moderator-phones/code', [ModeratorPhoneController::class, 'code'])->name('moderator-phones.code');
+        Route::delete('moderator-phones/{device}', [ModeratorPhoneController::class, 'destroy'])->whereNumber('device')->name('moderator-phones.destroy');
 
         Route::get('chat-reports', [ChatModerationController::class, 'reports'])->name('chat.reports');
         Route::post('chat-reports/{report}/resolve', [ChatModerationController::class, 'resolve'])->name('chat.reports.resolve');

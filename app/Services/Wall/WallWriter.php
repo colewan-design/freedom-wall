@@ -2,6 +2,7 @@
 
 namespace App\Services\Wall;
 
+use App\Jobs\SendModeratorAlerts;
 use App\Models\AuthorMute;
 use App\Models\Submission;
 use App\Models\SubmissionComment;
@@ -81,6 +82,12 @@ class WallWriter
             'risk_checked_at' => now(),
             'receipt_hash' => $receiptHash,
         ]);
+
+        // Self-harm and high-risk posts reach a moderator's phone at once,
+        // instead of waiting for someone to open the dashboard.
+        if (SendModeratorAlerts::warranted($risk)) {
+            SendModeratorAlerts::dispatchAfterResponse($submission->id);
+        }
 
         return [$submission, $risk];
     }
