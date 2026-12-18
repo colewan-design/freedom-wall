@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\AppRelease;
+use App\Services\Push\WallPush;
 use Illuminate\Console\Command;
 use Illuminate\Http\File;
 use Illuminate\Support\Facades\Storage;
@@ -21,6 +22,9 @@ use ZipArchive;
  * APK). Run it again with the same APK and --channel=stable to promote a beta
  * build; the bytes behind a published code never change, because phones check
  * the download against the hash stored here.
+ *
+ * Publishing (or moving a build to another channel) also pushes "a new version
+ * is out" to phones on that channel, unless --no-push. `push:release` resends.
  */
 class PublishAppRelease extends Command
 {
@@ -29,7 +33,8 @@ class PublishAppRelease extends Command
                             {--code= : The build\'s versionCode}
                             {--name= : The build\'s versionName, e.g. 0.2.0}
                             {--channel=beta : stable, or beta for testers only}
-                            {--notes= : What\'s new, shown in the app\'s update sheet}';
+                            {--notes= : What\'s new, shown in the app\'s update sheet}
+                            {--no-push : Publish quietly, without telling phones by push}';
 
     protected $description = 'Publish an Android APK as an in-app update';
 
@@ -38,7 +43,7 @@ class PublishAppRelease extends Command
 
     private const MAX_NOTES_LENGTH = 2000;
 
-    public function handle(): int
+    public function handle(WallPush $push): int
     {
         $apk = (string) $this->argument('apk');
         $code = filter_var($this->option('code'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -65,7 +70,7 @@ class PublishAppRelease extends Command
         $existing = AppRelease::query()->where('version_code', $code)->first();
 
         if ($existing !== null) {
-            return $this->republish($existing, $sha256, $channel, $notes);
+            return $this->republish($existing, $sha256, $channel, $notes, $push);
         }
 
         $disk = Storage::disk(AppRelease::DISK);
@@ -92,7 +97,37 @@ class PublishAppRelease extends Command
         $this->line('SHA-256 '.$sha256);
         $this->line('Download '.route('app.download.version', $release->version_code));
 
+        if (! $this->option('no-push')) {
+            self::reportPush($this, $push, $release);
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Pushes "a new version is out" to the release's channel and says how it
+     * went. A failed push doesn't fail the publish: phones still find the
+     * build on their own check within six hours, or the next time they open.
+     */
+    public static function reportPush(Command $command, WallPush $push, AppRelease $release): bool
+    {
+        $topic = WallPush::updatesTopic($release->channel);
+
+        if (! $push->enabled()) {
+            $command->warn("No push sent: FCM_CREDENTIALS isn't set. Phones will find {$release->version_name} on their own check.");
+
+            return false;
+        }
+
+        if (! $push->announceRelease($release)) {
+            $command->warn("The push to {$topic} failed (see storage/logs/laravel.log). Retry with: php artisan push:release {$release->version_code}");
+
+            return false;
+        }
+
+        $command->info("Pushed to {$topic}.");
+
+        return true;
     }
 
     /**
@@ -100,7 +135,7 @@ class PublishAppRelease extends Command
      * another channel or reword its notes. Different bytes under a published
      * code would fail every phone's hash check, so that needs a new code.
      */
-    private function republish(AppRelease $release, string $sha256, string $channel, string $notes): int
+    private function republish(AppRelease $release, string $sha256, string $channel, string $notes, WallPush $push): int
     {
         if (! hash_equals($release->sha256, $sha256)) {
             $this->error(
@@ -111,6 +146,7 @@ class PublishAppRelease extends Command
             return self::FAILURE;
         }
 
+        $moved = $release->channel !== $channel;
         $release->channel = $channel;
         if ($notes !== '') {
             $release->notes = $notes;
@@ -118,6 +154,11 @@ class PublishAppRelease extends Command
         $release->save();
 
         $this->info("{$release->version_name} ({$release->version_code}) is now on {$channel}.");
+
+        // A promotion is news to the phones on the new channel; reworded notes aren't.
+        if ($moved && ! $this->option('no-push')) {
+            self::reportPush($this, $push, $release);
+        }
 
         return self::SUCCESS;
     }

@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\MobileDevice;
+use App\Services\Push\FcmClient;
 use App\Support\ClientKey;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Auth\Middleware\RedirectIfAuthenticated;
@@ -19,7 +20,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(FcmClient::class, fn () => new FcmClient(config('mobile.push.credentials')));
     }
 
     /**

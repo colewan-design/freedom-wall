@@ -60,4 +60,26 @@ return [
         ['title' => 'Every post is read.', 'body' => 'A human reviews it before it goes live.'],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Push notifications (Firebase Cloud Messaging)
+    |--------------------------------------------------------------------------
+    |
+    | credentials: absolute path to the Firebase service-account JSON
+    | (Firebase console → Project settings → Service accounts → Generate new
+    | private key). Keep it outside the web root and out of git, readable by
+    | the PHP user only. Blank turns push off; the app still polls.
+    |
+    | The wall digest ("new posts on the wall") goes out at most every
+    | wall_digest_minutes, and leaves posts younger than wall_settle_seconds
+    | for the next run so one moderation session becomes one message.
+    |
+    */
+
+    'push' => [
+        'credentials' => env('FCM_CREDENTIALS'),
+        'wall_digest_minutes' => (int) env('PUSH_WALL_DIGEST_MINUTES', 15),
+        'wall_settle_seconds' => (int) env('PUSH_WALL_SETTLE_SECONDS', 60),
+    ],
+
 ];

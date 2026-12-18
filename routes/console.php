@@ -15,3 +15,8 @@ Schedule::command('jobs:fetch')->hourly()->withoutOverlapping(30);
 
 // Digests go out in the morning. Weekly monitors sit out six of these.
 Schedule::command('jobs:digest')->dailyAt('07:00')->timezone('Asia/Manila')->withoutOverlapping(30);
+
+// "New posts on the wall" for the Android app. Checks every minute and sends
+// at most one push per mobile.push.wall_digest_minutes; silent until
+// FCM_CREDENTIALS is set.
+Schedule::command('push:wall-digest')->everyMinute()->withoutOverlapping(5);

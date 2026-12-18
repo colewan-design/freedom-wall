@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SendPostLivePushes;
 use App\Models\Submission;
 use App\Services\VisitCounter;
 use Illuminate\Http\JsonResponse;
@@ -73,6 +74,10 @@ class SubmissionModerationController extends Controller
 
         $this->markApproved($submission, $editedContent, now());
 
+        if ($submission->receipt_hash !== null) {
+            SendPostLivePushes::dispatchAfterResponse([$submission->id]);
+        }
+
         return response()->json(['status' => 'approved']);
     }
 
@@ -93,9 +98,10 @@ class SubmissionModerationController extends Controller
         $ids = Submission::query()->pending()->orderBy('submitted_at')->pluck('id');
         $reviewedAt = now();
         $approved = 0;
+        $fromApp = [];
 
         foreach ($ids->chunk(100) as $chunk) {
-            DB::transaction(function () use ($chunk, $edits, $reviewedAt, &$approved) {
+            DB::transaction(function () use ($chunk, $edits, $reviewedAt, &$approved, &$fromApp) {
                 $submissions = Submission::query()
                     ->pending()
                     ->whereIn('id', $chunk)
@@ -105,8 +111,15 @@ class SubmissionModerationController extends Controller
                 foreach ($submissions as $submission) {
                     $this->markApproved($submission, $edits->get($submission->id), $reviewedAt);
                     $approved++;
+                    if ($submission->receipt_hash !== null) {
+                        $fromApp[] = $submission->id;
+                    }
                 }
             });
+        }
+
+        if ($fromApp !== []) {
+            SendPostLivePushes::dispatchAfterResponse($fromApp);
         }
 
         return response()->json(['status' => 'approved', 'approved' => $approved]);
