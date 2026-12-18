@@ -37,7 +37,9 @@ defineProps({
       </section>
       <section class="rail-card">
         <h2>Also read</h2>
-        <slot name="related" />
+        <div class="rail-related">
+          <slot name="related" />
+        </div>
       </section>
     </template>
   </DirectoryLayout>
@@ -185,13 +187,13 @@ defineProps({
   color: var(--d-green-text);
 }
 
-.rail-card :deep(a) {
+.rail-related :deep(a) {
   display: block;
   font-size: 0.84rem;
   text-decoration: none;
 }
 
-.rail-card :deep(a + a) {
+.rail-related :deep(a + a) {
   margin-top: 0.4rem;
 }
 
