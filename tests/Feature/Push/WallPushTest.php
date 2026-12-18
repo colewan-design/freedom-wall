@@ -221,7 +221,7 @@ class WallPushTest extends TestCase
             'tags' => 'rant,kilig',
             'excerpt' => 'Who else heard the fire drill?',
         ], $messages[0]['data']);
-        $this->assertSame(['priority' => 'normal', 'ttl' => '21600s', 'collapse_key' => 'wall'], $messages[0]['android']);
+        $this->assertSame(['priority' => 'high', 'ttl' => '21600s', 'collapse_key' => 'wall'], $messages[0]['android']);
 
         // Nothing new: nothing sent.
         $this->travelTo(Carbon::parse('2026-12-18 08:30:00'));
@@ -229,7 +229,7 @@ class WallPushTest extends TestCase
         $this->assertCount(1, $this->sentMessages());
     }
 
-    public function test_digests_are_at_least_fifteen_minutes_apart(): void
+    public function test_a_post_approved_right_after_a_digest_goes_out_on_the_next_run(): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 08:00:00'));
         $this->artisan('push:wall-digest');
@@ -238,16 +238,12 @@ class WallPushTest extends TestCase
         $this->artisan('push:wall-digest');
         $this->assertCount(1, $this->sentMessages());
 
-        $late = $this->submission('two #rant', 'approved', reviewedAt: Carbon::parse('2026-12-18 08:04:00'));
+        $late = $this->submission('two #rant', 'approved', reviewedAt: Carbon::parse('2026-12-18 08:03:10'));
 
-        $this->travelTo(Carbon::parse('2026-12-18 08:10:00'));
-        $this->artisan('push:wall-digest');
-        $this->assertCount(1, $this->sentMessages(), 'held back inside the 15 minutes');
-
-        $this->travelTo(Carbon::parse('2026-12-18 08:19:00'));
+        $this->travelTo(Carbon::parse('2026-12-18 08:04:30'));
         $this->artisan('push:wall-digest');
         $messages = $this->sentMessages();
-        $this->assertCount(2, $messages);
+        $this->assertCount(2, $messages, 'no waiting period between digests');
         $this->assertSame('1', $messages[1]['data']['count']);
         $this->assertSame((string) $late->id, $messages[1]['data']['post_id']);
     }
@@ -336,6 +332,7 @@ class WallPushTest extends TestCase
             $messages[1]['data'],
         );
         $this->assertSame('app_update', $messages[1]['android']['collapse_key']);
+        $this->assertSame('high', $messages[1]['android']['priority']);
     }
 
     public function test_rewording_notes_or_no_push_publishes_quietly(): void

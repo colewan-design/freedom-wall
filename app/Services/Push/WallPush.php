@@ -101,10 +101,10 @@ class WallPush
 
     /**
      * One "new posts on the wall" message for everything approved since the
-     * last one, at most every `mobile.push.wall_digest_minutes`. Posts younger
-     * than `mobile.push.wall_settle_seconds` wait for the next run, so an
-     * approve-all still committing isn't half announced, and a moderator
-     * working through the queue produces one message rather than one each.
+     * last one. The scheduler runs it every minute, so a post is announced a
+     * minute or two after approval. Posts younger than
+     * `mobile.push.wall_settle_seconds` wait for the next run, so an
+     * approve-all still committing isn't half announced.
      *
      * The first run after this ships only records where to start, so the
      * wall's history isn't announced.
@@ -124,11 +124,6 @@ class WallPush
             WallPushDigest::query()->create(['covered_until' => $cutoff, 'post_count' => 0]);
 
             return 'Started; posts approved from now on will be announced.';
-        }
-
-        $gap = (int) config('mobile.push.wall_digest_minutes', 15);
-        if ($last->post_count > 0 && $last->created_at->gt(now()->subMinutes($gap))) {
-            return 'Waiting: the last digest went out under '.$gap.' minutes ago.';
         }
 
         $posts = Submission::query()
@@ -152,7 +147,9 @@ class WallPush
             'tags' => $this->topTags($posts)->implode(','),
             'excerpt' => self::excerpt((string) $newest->content),
         ], [
-            'priority' => 'normal',
+            // Normal priority waits for an idle phone's next maintenance
+            // window, which can be an hour; high arrives now.
+            'priority' => 'high',
             'ttl' => self::WALL_TTL_SECONDS,
             // A phone that was off gets the newest digest, not a backlog.
             'collapse_key' => 'wall',
@@ -181,7 +178,8 @@ class WallPush
             'version_name' => $release->version_name,
             'channel' => $release->channel,
         ], [
-            'priority' => 'normal',
+            // High, or an idle phone hears about the build long after it's out.
+            'priority' => 'high',
             'ttl' => self::RELEASE_TTL_SECONDS,
             'collapse_key' => 'app_update',
         ]);

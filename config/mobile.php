@@ -70,15 +70,14 @@ return [
     | private key). Keep it outside the web root and out of git, readable by
     | the PHP user only. Blank turns push off; the app still polls.
     |
-    | The wall digest ("new posts on the wall") goes out at most every
-    | wall_digest_minutes, and leaves posts younger than wall_settle_seconds
-    | for the next run so one moderation session becomes one message.
+    | The wall digest ("new posts on the wall") runs every minute and leaves
+    | posts younger than wall_settle_seconds for the next run, so an
+    | approve-all still committing isn't half announced.
     |
     */
 
     'push' => [
         'credentials' => env('FCM_CREDENTIALS'),
-        'wall_digest_minutes' => (int) env('PUSH_WALL_DIGEST_MINUTES', 15),
         'wall_settle_seconds' => (int) env('PUSH_WALL_SETTLE_SECONDS', 60),
     ],
 

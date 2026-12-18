@@ -17,6 +17,6 @@ Schedule::command('jobs:fetch')->hourly()->withoutOverlapping(30);
 Schedule::command('jobs:digest')->dailyAt('07:00')->timezone('Asia/Manila')->withoutOverlapping(30);
 
 // "New posts on the wall" for the Android app. Checks every minute and sends
-// at most one push per mobile.push.wall_digest_minutes; silent until
+// one push for whatever was approved since the last; silent until
 // FCM_CREDENTIALS is set.
 Schedule::command('push:wall-digest')->everyMinute()->withoutOverlapping(5);
