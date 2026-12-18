@@ -6,6 +6,7 @@ use App\Http\Requests\StoreChatMessageRequest;
 use App\Http\Requests\UpdateChatNicknameRequest;
 use App\Services\Chat\ChatNickname;
 use App\Services\Chat\ChatRoom;
+use App\Services\ForumVisitor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -47,7 +48,12 @@ class ChatController extends Controller
 
     public function store(StoreChatMessageRequest $request, ChatRoom $room): JsonResponse
     {
-        $message = $room->send(ChatNickname::for($request), $request->string('content'), $request->ip());
+        $message = $room->send(
+            ChatNickname::for($request),
+            $request->string('content'),
+            $request->ip(),
+            ForumVisitor::token($request),
+        );
 
         return response()->json([
             'item' => $message->only(['id', 'nickname', 'content', 'sent_at']),

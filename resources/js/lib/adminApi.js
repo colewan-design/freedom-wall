@@ -48,6 +48,13 @@ export const adminApi = {
 
   dismissThreadReport: (id) => request(`/admin/thread-reports/${id}/resolve`, { method: 'POST' }),
 
+  getChatReports: (limit = 10) => request(`/admin/chat-reports?limit=${limit}`),
+
+  hideChatMessage: (id) => request(`/admin/chat-messages/${id}/hide`, { method: 'POST' }),
+
+  // Lets the message stand (or puts a hidden one back); its reports close.
+  restoreChatMessage: (id) => request(`/admin/chat-messages/${id}/restore`, { method: 'POST' }),
+
   getWallCommentReports: (limit = 10) => request(`/admin/wall-comment-reports?limit=${limit}`),
 
   hideWallComment: (id) => request(`/admin/wall-comments/${id}/hide`, { method: 'POST' }),

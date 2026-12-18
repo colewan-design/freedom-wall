@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AppReleaseController as AdminAppReleaseController;
 use App\Http\Controllers\Admin\AuthController as AdminAuthController;
+use App\Http\Controllers\Admin\ChatModerationController;
 use App\Http\Controllers\Admin\JobModerationController;
 use App\Http\Controllers\Admin\SubmissionModerationController;
 use App\Http\Controllers\Admin\ThreadModerationController;
@@ -237,6 +238,11 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('threads/{thread}/restore', [ThreadModerationController::class, 'restoreThread'])->name('threads.restore');
         Route::post('thread-replies/{reply}/hide', [ThreadModerationController::class, 'hideReply'])->name('threads.replies.hide');
         Route::post('thread-replies/{reply}/restore', [ThreadModerationController::class, 'restoreReply'])->name('threads.replies.restore');
+
+        Route::get('chat-reports', [ChatModerationController::class, 'reports'])->name('chat.reports');
+        Route::post('chat-reports/{report}/resolve', [ChatModerationController::class, 'resolve'])->name('chat.reports.resolve');
+        Route::post('chat-messages/{message}/hide', [ChatModerationController::class, 'hide'])->name('chat.messages.hide');
+        Route::post('chat-messages/{message}/restore', [ChatModerationController::class, 'restore'])->name('chat.messages.restore');
 
         Route::get('wall-comment-reports', [WallCommentModerationController::class, 'reports'])->name('wall.comments.reports');
         Route::post('wall-comments/{comment}/hide', [WallCommentModerationController::class, 'hide'])->name('wall.comments.hide');

@@ -442,6 +442,45 @@ async function actOnCommentReport(report, action) {
   }
 }
 
+// Chat messages go out as they're typed, so like comments this is what
+// people reported afterwards. Hide it, or let it stand.
+const chatReports = ref([]);
+const loadingChatReports = ref(true);
+const actingChatReportId = ref(null);
+
+async function loadChatReports() {
+  loadingChatReports.value = true;
+
+  try {
+    const data = await adminApi.getChatReports();
+    chatReports.value = data.items;
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    loadingChatReports.value = false;
+  }
+}
+
+async function actOnChatReport(report, action) {
+  actingChatReportId.value = report.id;
+
+  try {
+    if (action === 'hide') {
+      await adminApi.hideChatMessage(report.message.id);
+      showBanner('Message hidden from the chat room.', 'info');
+    } else {
+      await adminApi.restoreChatMessage(report.message.id);
+      showBanner('Report dismissed.', 'info');
+    }
+
+    await loadChatReports();
+  } catch (err) {
+    showBanner(err.message, 'error');
+  } finally {
+    actingChatReportId.value = null;
+  }
+}
+
 // Reports against posts that are already live. Every post was read before it
 // went up, so this is the second look: take it down, or let it stand.
 const postReports = ref([]);
@@ -522,6 +561,7 @@ onMounted(() => {
   loadApproved();
   loadReports();
   loadCommentReports();
+  loadChatReports();
   loadPostReports();
   loadVisits();
   loadAppReleases();
@@ -1009,6 +1049,54 @@ onMounted(() => {
               @click="actOnCommentReport(report, 'restore')"
             >
               {{ report.comment?.status === 'held' ? 'Release' : 'Looks fine' }}
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Chat room</h2>
+      <p class="hint">
+        Chat messages go out as they're typed. This queue holds what people reported from the app.
+        "Looks fine" lets a message stand; hiding takes it out of the room for everyone and never deletes.
+      </p>
+
+      <div v-if="loadingChatReports" class="skeleton-list">
+        <div class="skeleton-card" v-for="n in 2" :key="n">
+          <div class="skeleton-line skeleton-line--full"></div>
+          <div class="skeleton-line skeleton-line--half"></div>
+        </div>
+      </div>
+
+      <p v-else-if="chatReports.length === 0" class="hint">Nothing reported. The chat room is quiet.</p>
+
+      <ul v-else class="queue">
+        <li v-for="report in chatReports" :key="report.id" class="item">
+          <p class="report-meta">
+            <span class="report-tag">chat</span>
+            <span class="report-reason">{{ report.reason.replace('-', ' ') }}</span>
+            <time :datetime="report.created_at">{{ formatDateTime(report.created_at) }}</time>
+          </p>
+
+          <p class="static-content">
+            <b>{{ report.message?.nickname }}:</b> {{ report.message?.content }}
+          </p>
+
+          <div class="actions">
+            <button
+              class="btn btn-reject btn-sm"
+              :disabled="actingChatReportId === report.id || !report.message"
+              @click="actOnChatReport(report, 'hide')"
+            >
+              Hide message
+            </button>
+            <button
+              class="btn btn-approve btn-sm"
+              :disabled="actingChatReportId === report.id || !report.message"
+              @click="actOnChatReport(report, 'restore')"
+            >
+              Looks fine
             </button>
           </div>
         </li>

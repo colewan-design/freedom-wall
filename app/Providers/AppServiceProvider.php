@@ -92,6 +92,8 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('thread-report', fn (Request $request) => $this->perIp($request, 10, 6, 60));
 
+        RateLimiter::for('chat-report', fn (Request $request) => $this->perIp($request, 10, 6, 60));
+
         // Comments on wall posts go live without review, so they are held to
         // the forum's reply limits rather than the looser vote ones.
         RateLimiter::for('wall-comment', function (Request $request) {

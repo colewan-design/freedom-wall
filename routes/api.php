@@ -77,6 +77,14 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::put('chat/nickname', [ChatController::class, 'nickname'])
             ->middleware('throttle:chat-nickname')
             ->name('chat.nickname');
+        Route::post('chat/messages/{message}/report', [ChatController::class, 'report'])
+            ->whereNumber('message')
+            ->middleware('throttle:chat-report')
+            ->name('chat.messages.report');
+        Route::post('chat/messages/{message}/mute-author', [ChatController::class, 'muteAuthor'])
+            ->whereNumber('message')
+            ->middleware('throttle:mute')
+            ->name('chat.messages.mute');
 
         Route::get('threads', [ThreadController::class, 'index'])->name('threads.index');
         Route::post('threads', [ThreadController::class, 'store'])
@@ -93,6 +101,18 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             ->whereNumber('reply')
             ->middleware('throttle:thread-vote')
             ->name('thread-replies.vote');
+        Route::post('threads/{thread}/report', [ThreadController::class, 'reportThread'])
+            ->whereNumber('thread')
+            ->middleware('throttle:thread-report')
+            ->name('threads.report');
+        Route::post('thread-replies/{reply}/report', [ThreadController::class, 'reportReply'])
+            ->whereNumber('reply')
+            ->middleware('throttle:thread-report')
+            ->name('thread-replies.report');
+        Route::post('thread-replies/{reply}/mute-author', [ThreadController::class, 'muteReplyAuthor'])
+            ->whereNumber('reply')
+            ->middleware('throttle:mute')
+            ->name('thread-replies.mute');
 
         Route::get('jobs', [JobController::class, 'index'])->name('jobs.index');
         Route::get('jobs/{listing}', [JobController::class, 'show'])

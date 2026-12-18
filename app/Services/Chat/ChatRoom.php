@@ -2,9 +2,12 @@
 
 namespace App\Services\Chat;
 
+use App\Models\AuthorMute;
 use App\Models\ChatMessage;
+use App\Models\ChatMessageReport;
 use App\Services\ContentFilterService;
 use App\Services\IpHasher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -28,30 +31,83 @@ class ChatRoom
 
     public const POLL_SECONDS = 4;
 
+    /** What a message carries out of the room. author_token is read only to tell a phone which messages are its own; the model hides it from JSON. */
+    private const COLUMNS = ['id', 'nickname', 'content', 'sent_at', 'author_token'];
+
     public function __construct(
         private readonly ContentFilterService $contentFilter,
         private readonly IpHasher $ipHasher,
     ) {}
 
-    /** @return Collection<int, ChatMessage> the newest messages, oldest first */
-    public function latest(int $limit = self::HISTORY_LIMIT): Collection
+    /**
+     * The newest messages, oldest first. Taken-down messages never come back,
+     * and neither do the authors [mutedTokens] lists (the reader's mutes).
+     *
+     * @param  list<string>  $mutedTokens
+     * @return Collection<int, ChatMessage>
+     */
+    public function latest(int $limit = self::HISTORY_LIMIT, array $mutedTokens = []): Collection
     {
-        return ChatMessage::query()
+        return $this->readable($mutedTokens)
             ->newestFirst()
             ->limit($limit)
-            ->get(['id', 'nickname', 'content', 'sent_at'])
+            ->get(self::COLUMNS)
             ->sortBy('id')
             ->values();
     }
 
-    /** @return Collection<int, ChatMessage> */
-    public function after(int $afterId, int $limit = self::POLL_LIMIT): Collection
+    /**
+     * @param  list<string>  $mutedTokens
+     * @return Collection<int, ChatMessage>
+     */
+    public function after(int $afterId, int $limit = self::POLL_LIMIT, array $mutedTokens = []): Collection
     {
-        return ChatMessage::query()
+        return $this->readable($mutedTokens)
             ->where('id', '>', max(0, $afterId))
             ->orderBy('id')
             ->limit($limit)
-            ->get(['id', 'nickname', 'content', 'sent_at']);
+            ->get(self::COLUMNS);
+    }
+
+    /**
+     * One open report per reader per message: pressing Report twice is the
+     * same person, and duplicates bury the next real one.
+     */
+    public function report(ChatMessage $message, string $reason, string $reporterToken, ?string $ip): ChatMessageReport
+    {
+        $existing = ChatMessageReport::query()
+            ->open()
+            ->where('chat_message_id', $message->id)
+            ->where('reporter_token', $reporterToken)
+            ->first();
+
+        return $existing ?? ChatMessageReport::query()->create([
+            'chat_message_id' => $message->id,
+            'reason' => $reason,
+            'reporter_token' => $reporterToken,
+            'ip_hash' => $this->ipHasher->hash((string) $ip),
+        ]);
+    }
+
+    /** The reader stops seeing this message's author. Nobody is told. */
+    public function muteAuthorOf(ChatMessage $message, string $muterToken): bool
+    {
+        return AuthorMute::mute($muterToken, $message->author_token);
+    }
+
+    /**
+     * Visible messages, minus muted authors. A message from before authors
+     * were recorded has no token, so no mute can match it: it stays.
+     *
+     * @param  list<string>  $mutedTokens
+     */
+    private function readable(array $mutedTokens): Builder
+    {
+        return ChatMessage::query()
+            ->visible()
+            ->when($mutedTokens !== [], fn (Builder $query) => $query->where(
+                fn (Builder $inner) => $inner->whereNull('author_token')->orWhereNotIn('author_token', $mutedTokens),
+            ));
     }
 
     /**
@@ -96,7 +152,8 @@ class ChatRoom
         ];
     }
 
-    public function send(string $nickname, string $content, ?string $ip): ChatMessage
+    /** [authorToken] is the sender's visitor token (ForumVisitor): what a mute matches on. */
+    public function send(string $nickname, string $content, ?string $ip, ?string $authorToken = null): ChatMessage
     {
         $content = trim($content);
 
@@ -110,6 +167,7 @@ class ChatRoom
             'nickname' => $nickname,
             'content' => $content,
             'ip_hash' => $this->ipHasher->hash((string) $ip),
+            'author_token' => $authorToken,
         ]);
 
         // The column defaults to the insert time, but the model never reads it

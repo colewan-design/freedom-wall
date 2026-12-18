@@ -7,6 +7,7 @@ use App\Http\Requests\StoreThreadRequest;
 use App\Models\AuthorMute;
 use App\Models\Thread;
 use App\Models\ThreadReply;
+use App\Models\ThreadReport;
 use App\Services\Forum\Forum;
 use App\Services\ForumVisitor;
 use Illuminate\Http\JsonResponse;
@@ -79,6 +80,42 @@ class ThreadController extends ApiController
         return $this->data(
             $this->forum->vote($reply, (int) $validated['value'], ForumVisitor::token($request)),
         );
+    }
+
+    public function reportThread(Request $request, Thread $thread): JsonResponse
+    {
+        abort_unless($thread->isVisible(), 404);
+
+        return $this->fileReport($request, $thread->id, null);
+    }
+
+    public function reportReply(Request $request, ThreadReply $reply): JsonResponse
+    {
+        abort_unless($reply->isVisible() && $reply->thread?->isVisible(), 404);
+
+        return $this->fileReport($request, $reply->thread_id, $reply->id);
+    }
+
+    /**
+     * This phone stops seeing the reply's author, here and in wall comments
+     * and chat: a mute is per author token, not per place. Nobody is told.
+     */
+    public function muteReplyAuthor(Request $request, ThreadReply $reply): JsonResponse
+    {
+        abort_unless($reply->isVisible() && $reply->thread?->isVisible(), 404);
+
+        return $this->data(['muted' => AuthorMute::mute(ForumVisitor::token($request), $reply->author_token)]);
+    }
+
+    private function fileReport(Request $request, int $threadId, ?int $replyId): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'in:'.implode(',', ThreadReport::REASONS)],
+        ]);
+
+        $this->forum->report($threadId, $replyId, $validated['reason'], ForumVisitor::token($request), $request->ip());
+
+        return $this->data(['reported' => true]);
     }
 
     /** @return array<string, mixed> */
